@@ -1,0 +1,1228 @@
+'use client';
+
+import RsvpModal from '@/components/RsvpModal';
+import { toast } from '@/components/ui/sonner';
+import { useAuth } from '@/context/AuthContext';
+import { EventItem, Ticket, fetchEventBySlug } from '@/lib/api';
+import { extractDominantColorFromImage } from '@/lib/colorExtractor';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Globe,
+  Instagram,
+  Lock,
+  MailIcon,
+  MapPin,
+  Maximize2,
+  Plus,
+  ShoppingBag,
+  Tag
+} from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+
+interface EventDetailViewProps {
+  initialEvent: EventItem;
+}
+
+function getPalette(hex?: string | null) {
+  const fallbackHex = '#0e1626';
+  const effectiveHex = hex && hex.startsWith('#') ? hex : fallbackHex;
+  let c = effectiveHex.replace('#', '');
+  if (c.length === 3) c = c.split('').map((x) => x + x).join('');
+  const r = parseInt(c.substring(0, 2), 16) / 255;
+  const g = parseInt(c.substring(2, 4), 16) / 255;
+  const b = parseInt(c.substring(4, 6), 16) / 255;
+  const max = Math.max(r, g, b),
+    min = Math.min(r, g, b);
+  let h = 0,
+    s = 0,
+    l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r:
+        h = (g - b) / d + (g < b ? 6 : 0);
+        break;
+      case g:
+        h = (b - r) / d + 2;
+        break;
+      case b:
+        h = (r - g) / d + 4;
+        break;
+    }
+    h /= 6;
+  }
+  const deg = Math.round(h * 360);
+  const sat = Math.round(s * 100);
+
+  // If hex is already a dark tone (l <= 0.20), use the exact hex directly
+  const isAlreadyDark = l <= 0.20;
+  const pageBg = isAlreadyDark ? effectiveHex : `hsl(${deg}, ${sat}%, 11%)`;
+  const cardLightness = isAlreadyDark ? Math.min(22, Math.round(l * 100) + 4) : 15;
+  const cardBg = `hsl(${deg}, ${Math.round(sat * 0.85)}%, ${cardLightness}%)`;
+  const squircleBg = `hsl(${deg}, ${Math.round(sat * 0.8)}%, ${Math.max(10, cardLightness - 2)}%)`;
+  const cardBorder = `hsla(${deg}, ${sat}%, 35%, 0.25)`;
+  const footerBorder = `hsla(${deg}, ${sat}%, 25%, 0.35)`;
+
+  return {
+    pageBg,
+    cardBg,
+    squircleBg,
+    cardBorder,
+    footerBorder,
+  };
+}
+
+function formatEventDate(startAt: string, endAt?: string) {
+  try {
+    const d = new Date(startAt);
+    if (isNaN(d.getTime())) {
+      return {
+        month: 'OCT',
+        day: '18',
+        fullDate: 'Sunday, October 18',
+        timeRange: '5:30 AM - 9:30 AM',
+      };
+    }
+    const month = d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+    const day = d.getDate();
+    const fullDate = d.toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+    const startTime = d.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+    let endTime = '';
+    if (endAt) {
+      const end = new Date(endAt);
+      if (!isNaN(end.getTime())) {
+        endTime = end.toLocaleTimeString('en-US', {
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
+      }
+    }
+    return {
+      month,
+      day,
+      fullDate,
+      timeRange: endTime ? `${startTime} - ${endTime}` : startTime,
+    };
+  } catch {
+    return {
+      month: 'OCT',
+      day: '18',
+      fullDate: 'Sunday, October 18',
+      timeRange: '5:30 AM - 9:30 AM',
+    };
+  }
+}
+
+export default function EventDetailView({ initialEvent }: EventDetailViewProps) {
+  const router = useRouter();
+  const [event, setEvent] = useState<EventItem>(initialEvent);
+  const [isRsvpOpen, setIsRsvpOpen] = useState(false);
+  const [prominentColor, setProminentColor] = useState<string | null>(initialEvent.tintColor || null);
+
+  // Always re-fetch fresh event data from API on reload / mount
+  useEffect(() => {
+    if (initialEvent?.slug) {
+      fetchEventBySlug(initialEvent.slug)
+        .then((fresh) => {
+          if (fresh) {
+            setEvent(fresh);
+            if (fresh.tintColor) {
+              setProminentColor(fresh.tintColor);
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to fetch fresh event from API:', err);
+        });
+    }
+  }, [initialEvent?.slug]);
+
+  useEffect(() => {
+    // If event already has tintColor from DB, prioritize it and do not overwrite
+    if (event.tintColor) {
+      setProminentColor(event.tintColor);
+      return;
+    }
+
+    const cover = event.coverUrl || event.coverCardUrl;
+    if (cover) {
+      extractDominantColorFromImage(cover, (color) => {
+        if (color) {
+          setProminentColor(color);
+        }
+      });
+    }
+  }, [event.tintColor, event.coverUrl, event.coverCardUrl]);
+
+  const defaultPalette = getPalette(prominentColor || event.tintColor);
+  const { pageBg, cardBg, squircleBg, cardBorder, footerBorder } = defaultPalette;
+
+  // Sync navbar and body background seamlessly with event's custom pageBg
+  useEffect(() => {
+    document.documentElement.style.setProperty('--event-page-bg', pageBg);
+    const prevBodyBg = document.body.style.backgroundColor;
+    document.body.style.backgroundColor = pageBg;
+
+    return () => {
+      document.documentElement.style.removeProperty('--event-page-bg');
+      document.body.style.backgroundColor = prevBodyBg;
+    };
+  }, [pageBg]);
+
+  // Available tickets from event data (with realistic defaults if empty)
+  const availableTickets: Ticket[] =
+    event.tickets && event.tickets.length > 0
+      ? event.tickets
+      : [
+        {
+          id: 'default-ticket',
+          name: 'General Admission',
+          description: 'Standard event RSVP pass',
+          type: 'free',
+          price: 0,
+          currency: 'IDR',
+          capacity: 100,
+          requireApproval: event.requireApproval,
+        },
+      ];
+
+  const now = new Date();
+  const startDate = new Date(event.startAt);
+  const endDate = new Date(event.endAt);
+  const isOngoing = now >= startDate && now <= endDate;
+  const isPast = now > endDate;
+
+  function getTicketSaleStatus(ticket: Ticket) {
+    if (isPast) {
+      return {
+        status: 'ended' as const,
+        badgeText: 'Event Ended',
+        // badgeClass: 'bg-zinc-500/20 text-zinc-300 border-zinc-500/30',
+        canPurchase: false,
+      };
+    }
+
+    const saleStart = ticket.saleStartAt ? new Date(ticket.saleStartAt) : null;
+    const saleEnd = ticket.saleEndAt ? new Date(ticket.saleEndAt) : null;
+
+    if (saleStart && !isNaN(saleStart.getTime()) && now < saleStart) {
+      const formatted = saleStart.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      return {
+        status: 'upcoming' as const,
+        badgeText: `Sale opens ${formatted}`,
+        badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+        canPurchase: false,
+      };
+    }
+
+    if (saleEnd && !isNaN(saleEnd.getTime()) && now > saleEnd) {
+      return {
+        status: 'ended' as const,
+        badgeText: 'Sale Ended',
+        badgeClass: 'bg-red-500/20 text-red-300 border-red-500/30',
+        canPurchase: false,
+      };
+    }
+
+    if (saleEnd && !isNaN(saleEnd.getTime())) {
+      const formatted = saleEnd.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+      return {
+        status: 'presale' as const,
+        badgeText: `Presale ends ${formatted}`,
+        // badgeClass: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+        canPurchase: true,
+      };
+    }
+
+    return {
+      status: 'open' as const,
+      badgeText: null,
+      badgeClass: '',
+      canPurchase: true,
+    };
+  }
+
+  // Find first purchasable ticket, or fallback to first available
+  const initialTicket =
+    availableTickets.find((t) => getTicketSaleStatus(t).canPurchase) ||
+    availableTickets[0];
+
+  const [selectedTicketId, setSelectedTicketId] = useState<string>(
+    initialTicket?.id || ''
+  );
+
+  const selectedTicket =
+    availableTickets.find((t) => t.id === selectedTicketId) || availableTickets[0];
+
+  const selectedTicketSaleStatus = selectedTicket
+    ? getTicketSaleStatus(selectedTicket)
+    : { status: 'open', badgeText: null, badgeClass: '', canPurchase: true };
+
+  // Merchandise selection state
+  const [selectedMerchQuantities, setSelectedMerchQuantities] = useState<Record<string, number>>({});
+
+  const handleUpdateMerchQuantity = (merchId: string, delta: number, maxStock?: number | null) => {
+    setSelectedMerchQuantities((prev) => {
+      const current = prev[merchId] || 0;
+      const next = Math.min(1, Math.max(0, current + delta)); // max 1 item per product
+      if (maxStock !== undefined && maxStock !== null && maxStock === 0) {
+        toast.info('This item is out of stock');
+        return prev;
+      }
+      if (next === 0) {
+        const copy = { ...prev };
+        delete copy[merchId];
+        return copy;
+      }
+      return { ...prev, [merchId]: 1 };
+    });
+  };
+
+  const selectedMerchList = (event.merchandises || [])
+    .filter((m) => Boolean(m.id && (selectedMerchQuantities[m.id] || 0) > 0))
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      quantity: selectedMerchQuantities[m.id] || 0,
+      price: m.price,
+      currency: m.currency || selectedTicket?.currency || 'IDR',
+      imageUrl: m.imageUrl,
+    }));
+
+  const totalMerchCost = selectedMerchList.reduce(
+    (acc, item) => acc + item.price * item.quantity,
+    0
+  );
+  const ticketCost = selectedTicket?.price || 0;
+  const totalCost = ticketCost + totalMerchCost;
+  const currencyDisplay = selectedTicket?.currency || event.merchandises?.[0]?.currency || 'IDR';
+
+  const dateInfo = formatEventDate(event.startAt, event.endAt);
+  const locationQuery = encodeURIComponent(
+    `${event.address || ''} ${event.city || ''}`.trim() || event.name
+  );
+  const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${locationQuery}`;
+
+  const attendeeCount = event._count?.registrations ?? event.registrations?.length ?? 0;
+  const realRegistrations = event.registrations || [];
+
+  const { user } = useAuth();
+  const isOwner = Boolean(
+    user && (
+      (event.host?.id && user.id === event.host.id) ||
+      (event.host?.email && user.email?.toLowerCase() === event.host.email.toLowerCase()) ||
+      (user.username && event.host?.username === user.username)
+    )
+  );
+
+  const canEdit = isOwner && !isOngoing;
+
+  const fontClass =
+    event.font === 'serif'
+      ? 'font-style-serif'
+      : event.font === 'mono'
+        ? 'font-style-mono'
+        : event.font === 'grotesk'
+          ? 'font-style-grotesk'
+          : 'font-style-sans';
+
+  const cityName = event.city || 'Jakarta';
+
+  const handleReportEvent = () => {
+    toast.success('Thank you for reporting. Our safety team will review this event.');
+  };
+
+  return (
+    <div
+      className={`dark event-detail-view min-h-screen text-white antialiased selection:bg-white/20 ${fontClass}`}
+      style={{ backgroundColor: pageBg }}
+    >
+      {/* Main Container - fully responsive mobile and desktop */}
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-20">
+        {/* Host Banner with Manage and Edit Buttons */}
+        {/* {isOwner && (
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white/[0.08] backdrop-blur-md border border-white/15 shadow-xl animate-in fade-in duration-300">
+            <div className="flex items-center gap-2.5 text-xs text-white/90">
+              <div
+                className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${isOngoing
+                  ? 'bg-rose-500 animate-ping'
+                  : isPast
+                    ? 'bg-zinc-500'
+                    : 'bg-emerald-400 animate-pulse'
+                  } shadow-sm`}
+              />
+              <div>
+                <span className="font-bold text-white">
+                  {isOngoing
+                    ? 'Event is Currently Ongoing'
+                    : isPast
+                      ? 'Event has Concluded'
+                      : 'You are hosting this event'}
+                </span>
+                <span className="text-white/50 hidden sm:inline">
+                  {isOngoing
+                    ? ' · In-progress now (Editing is locked)'
+                    : isPast
+                      ? ' · Past gathering'
+                      : ' · Track guests, manage approvals, or edit details before start'}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {canEdit && (
+                <Link
+                  href={`/create?edit=${event.slug}`}
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all flex items-center justify-center gap-1.5 border border-white/20 active:scale-95 shadow-sm"
+                  title="Edit event details (name, date, location, tickets, cover)"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Edit Event</span>
+                </Link>
+              )}
+              <Link
+                href={`/manage/${event.slug}`}
+                className="px-4 py-2 rounded-xl bg-white text-black font-bold text-xs hover:bg-white/90 transition-all flex items-center justify-center gap-2 shadow-md active:scale-95"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Manage Event</span>
+              </Link>
+            </div>
+          </div>
+        )} */}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-start">
+          {/* ================= LEFT COLUMN ================= */}
+          <div className="md:col-span-5 space-y-6">
+            {/* Square Poster with rounded-2xl corners matching screenshot */}
+            <div className="w-full rounded-2xl aspect-[3/4] overflow-hidden border border-white/10 shadow-2xl relative bg-black/40">
+              <img
+                src={
+                  event.coverUrl ||
+                  'https://images.lumacdn.com/uploads/34/701c30c6-affc-40bf-b327-ccb06f9d11af.jpg'
+                }
+                alt={event.name}
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            {/* Hosted By Section */}
+            <div className="space-y-3 pt-1">
+              <h3 className="text-xs font-semibold text-white/50">Hosted By</h3>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between group">
+                  <Link
+                    href={`/profile/${event.host?.username || event.host?.id || ''}`}
+                    className="flex items-center gap-2.5 hover:opacity-85 transition-opacity"
+                  >
+                    <div className="w-6 h-6 rounded-full overflow-hidden flex-shrink-0 ring-1 ring-white/15 bg-white/10 flex items-center justify-center text-xs">
+                      {event.host?.avatarUrl ? (
+                        <img
+                          src={event.host.avatarUrl}
+                          alt={event.host.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span>{(event.host?.name || 'H').charAt(0)}</span>
+                      )}
+                    </div>
+                    <span className="text-sm font-semibold text-white/95 group-hover:text-blue-400 transition-colors">
+                      {event.host?.name || 'Community Host'}
+                    </span>
+                  </Link>
+
+                  {event.host?.instagramHandle && (
+                    <a
+                      href={`https://instagram.com/${event.host.instagramHandle}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-white/40 hover:text-white transition-colors p-1"
+                      title={`Instagram @${event.host.name}`}
+                    >
+                      <Instagram className="w-4 h-4" />
+                    </a>
+                  )}
+                </div>
+
+                {event.calendar && (
+                  <div className="flex items-center justify-between group">
+                    <Link
+                      href={`/calendar/${event.calendar.slug}`}
+                      className="flex items-center justify-between w-full hover:opacity-85 transition-opacity"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-6 h-6 rounded-full overflow-hidden flex-shrink-0 ring-1 ring-white/15 bg-white/10 flex items-center justify-center text-xs">
+                          {event.calendar.avatarUrl ? (
+                            <img
+                              src={event.calendar.avatarUrl}
+                              alt={event.calendar.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <span>{event.calendar.name.charAt(0)}</span>
+                          )}
+                        </div>
+                        <span className="text-sm font-semibold text-white/95 group-hover:text-blue-400 transition-colors">
+                          {event.calendar.name}
+                        </span>
+                      </div>
+                      <div className="p-1">
+                        <Calendar className="w-4 h-4 text-white/40 group-hover:text-white transition-colors" />
+                      </div>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Going Attendees Section */}
+            <div className="pt-4 border-t border-white/[0.08] space-y-2">
+              <h3 className="text-xs font-semibold text-white/50">
+                {attendeeCount} Going
+              </h3>
+              {attendeeCount > 0 ? (
+                <>
+                  <div className="flex items-center -space-x-1.5 overflow-hidden py-0.5">
+                    {realRegistrations.slice(0, 6).map((reg, i) => {
+                      const avatar = reg.user?.avatarUrl;
+                      const initial = (reg.name || 'G').charAt(0).toUpperCase();
+                      return avatar ? (
+                        <img
+                          key={reg.id || i}
+                          src={avatar}
+                          alt={reg.name}
+                          title={reg.name}
+                          className="inline-block w-6 h-6 rounded-full ring-2 ring-black/40 object-cover"
+                        />
+                      ) : (
+                        <div
+                          key={reg.id || i}
+                          title={reg.name}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-full ring-2 ring-black/40 bg-white/20 text-[10px] font-semibold text-white uppercase"
+                        >
+                          {initial}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-white/60">
+                    {(() => {
+                      if (attendeeCount === 1) {
+                        return `${realRegistrations[0]?.name || '1 guest'} is going`;
+                      }
+                      if (attendeeCount === 2) {
+                        const first = realRegistrations[0]?.name || 'Guest';
+                        const second = realRegistrations[1]?.name || '1 other';
+                        return `${first} and ${second} are going`;
+                      }
+                      const first = realRegistrations[0]?.name || 'Guest';
+                      const second = realRegistrations[1]?.name || 'Guest';
+                      const others = attendeeCount - 2;
+                      return `${first}, ${second} and ${others} other${others > 1 ? 's' : ''}`;
+                    })()}
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-white/40">
+                  Be the first to register for this event!
+                </p>
+              )}
+            </div>
+
+            {/* Contact Host & Report Links */}
+            {/* <div className="space-y-1.5 text-xs text-white/50">
+              {isOwner && (
+                <div className="space-y-1 pb-1">
+                  {canEdit && (
+                    <Link
+                      href={`/create?edit=${event.slug}`}
+                      className="text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit Event Details</span>
+                    </Link>
+                  )}
+                  <Link
+                    href={`/manage/${event.slug}`}
+                    className="text-blue-400 hover:text-blue-300 font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    <span>Manage Event Dashboard</span>
+                  </Link>
+                </div>
+              )}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setIsRsvpOpen(true)}
+                  className="hover:text-white transition-colors"
+                >
+                  Contact the Host
+                </button>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={handleReportEvent}
+                  className="hover:text-white transition-colors"
+                >
+                  Report Event
+                </button>
+              </div>
+            </div> */}
+
+            {/* Category Tags */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {(() => {
+                const cats = Array.isArray(event.category)
+                  ? event.category
+                  : typeof event.category === 'string'
+                    ? event.category.split(',').map((c) => c.trim()).filter(Boolean)
+                    : [];
+                return cats.map((cat, idx) => {
+                  const tag = cat.startsWith('#') ? cat : `#${cat}`;
+                  const cleanCat = cat.replace(/^#/, '').trim();
+                  return (
+                    <Link
+                      key={idx}
+                      href={`/events?category=${encodeURIComponent(cleanCat)}`}
+                      className="px-3 py-1 rounded-full text-xs font-medium bg-white/[0.04] hover:bg-white/[0.12] hover:text-white border border-white/10 text-white/70 transition-colors cursor-pointer"
+                    >
+                      {tag}
+                    </Link>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+
+          {/* ================= RIGHT COLUMN (FULLY DYNAMIC BASED ON EVENT) ================= */}
+          <div className="md:col-span-7 space-y-6">
+            {/* Featured in City & Calendar Pills */}
+            {/* row */}
+            <div className='flex flex-row gap-2 flex-wrap'>
+              <Link
+                href={`/city?city=${encodeURIComponent(cityName)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white/90 transition-colors"
+              >
+                <span className="text-amber-400">🗺️</span>
+                <span>
+                  Featured in <strong >{cityName}</strong>
+                </span>
+                {/* <span className="text-white/40 text-[10px] ml-0.5">›</span> */}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+
+              {event.calendar && (
+                <Link
+                  href={`/calendar/${event.calendar.slug}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white/90 transition-colors"
+                >
+                  <span className="text-blue-400">📅</span>
+                  <span>
+                    Calendar: <strong>{event.calendar.name}</strong>
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
+
+              {isOwner && (
+                <div className="flex items-center gap-2 pt-0">
+                  {canEdit ? (
+                    <Link
+                      href={`/create?edit=${event.slug}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white/90 transition-colors"
+                    >
+                      <span>
+                        Edit Event
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  ) : (
+                    <div className="relative group/editlock inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.08] border border-white/[0.1] text-xs font-semibold text-white/50 transition-colors cursor-not-allowed">
+                      <span>
+                        {isOngoing ? 'Edit Event' : 'Event Concluded'}
+                      </span>
+                      <Lock className="w-3.5 h-3.5" />
+                      <div
+                        role="tooltip"
+                        className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 whitespace-nowrap rounded-lg bg-[#161b22] border border-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-white/90 shadow-xl opacity-0 translate-y-1 group-hover/editlock:opacity-100 group-hover/editlock:translate-y-0 transition-all duration-150 z-30"
+                      >
+                        <span className="font-semibold text-white">This event is</span>{' '}
+                        {isOngoing ? "ongoing, you can't edit it anymore." : "concluded, you can't edit it anymore."}
+                        <span className="absolute top-full left-1/2 -translate-x-1/2 w-2 h-2 -mt-1 rotate-45 bg-[#161b22] border-r border-b border-white/[0.1]" />
+                      </div>
+                    </div>
+
+                  )}
+                  <Link
+                    href={`/manage/${event.slug}`}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white/90 transition-colors"
+                  >
+                    <span>Manage Event</span>
+                    {/* <span className="text-white/40 text-[10px] ml-0.5">›</span> */}
+                    <ArrowRight className="w-3.5 h-3.5" />
+
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* Event Title (Supports multi-line breaking on colons like screenshot) */}
+            <div>
+              {event.name.includes(':') ? (
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight leading-tight">
+                  {event.name.split(':')[0]}:
+                  <br />
+                  <span className="text-white/95">
+                    {event.name.split(':').slice(1).join(':').trim()}
+                  </span>
+                </h1>
+              ) : (
+                <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight leading-tight whitespace-pre-line">
+                  {event.name}
+                </h1>
+              )}
+            </div>
+
+            {/* Date and Time Row */}
+            <div className="flex items-center gap-3.5">
+              {/* Calendar Squircle */}
+              <div
+                className="w-11 h-11 rounded-xl flex flex-col items-center justify-center text-center flex-shrink-0 border border-white/10 shadow-sm"
+                style={{ backgroundColor: squircleBg }}
+              >
+                <span className="text-[9px] font-extrabold uppercase tracking-wider text-white/50 leading-none">
+                  {dateInfo.month}
+                </span>
+                <span className="text-sm font-extrabold text-white leading-none mt-1">
+                  {dateInfo.day}
+                </span>
+              </div>
+              <div>
+                <div className="text-sm font-bold text-white">{dateInfo.fullDate}</div>
+                <div className="text-xs text-white/60 mt-0.5">{dateInfo.timeRange}</div>
+              </div>
+            </div>
+
+            {/* Location Row */}
+            <div className="flex items-center gap-3.5">
+              {/* Pin Squircle */}
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 border border-white/10 shadow-sm hover:border-white/30 transition-colors"
+                style={{ backgroundColor: squircleBg }}
+                title="View on Google Maps"
+              >
+                {event.locationType === 'online' ? (
+                  <Globe className="w-5 h-5 text-white/80" />
+                ) : (
+                  <MapPin className="w-5 h-5 text-white/80" />
+                )}
+              </a>
+              <div>
+                <a
+                  href={googleMapsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sm font-bold text-white hover:underline inline-flex items-center gap-1 group"
+                >
+                  <span>
+                    {event.locationType === 'online'
+                      ? 'Virtual Gathering'
+                      : event.address?.split(',')[0] || event.city || 'Event Venue'}
+                  </span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-white/60 group-hover:text-white transition-colors" />
+                </a>
+                <div className="text-xs text-white/60 mt-0.5">
+                  {event.locationType === 'online'
+                    ? 'Online Stream · Link provided after registration'
+                    : event.city
+                      ? `${event.address ? `${event.address}, ` : ''}${event.city}, ${event.region || 'Indonesia'}`
+                      : event.address || 'Location provided upon registration'}
+                </div>
+              </div>
+            </div>
+
+            {/* ================= REGISTRATION CARD WITH DYNAMIC TICKET SELECTION ================= */}
+            <div
+              className="rounded-2xl border overflow-hidden shadow-2xl transition-all"
+              style={{
+                backgroundColor: cardBg,
+                borderColor: cardBorder,
+              }}
+            >
+              {/* Registration Header */}
+              <div className="px-5 pt-4 pb-2 text-xs font-semibold text-white/50 flex items-center justify-between">
+                <span>Registration & Tickets</span>
+                <span className="text-[11px] text-white/40">
+                  {availableTickets.length} ticket tier{availableTickets.length > 1 ? 's' : ''}
+                </span>
+              </div>
+
+              {/* Selection Tickets (With Presale Status & Spots Remaining) */}
+              <div className="px-5 py-2 space-y-2.5">
+                {availableTickets.map((ticket) => {
+                  const isSelected = ticket.id === selectedTicketId;
+                  const isFree = ticket.price === 0 || ticket.type === 'free';
+                  const saleStatus = getTicketSaleStatus(ticket);
+                  const remaining = ticket.capacity
+                    ? Math.max(0, ticket.capacity - (event._count?.registrations || 0))
+                    : null;
+
+                  return (
+                    <button
+                      key={ticket.id}
+                      type="button"
+                      onClick={() => {
+                        if (!saleStatus.canPurchase) {
+                          toast.info(saleStatus.badgeText || 'This ticket is not currently on sale');
+                          return;
+                        }
+                        setSelectedTicketId(ticket.id);
+                      }}
+                      className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${!saleStatus.canPurchase
+                        ? 'opacity-60 border-black/5 dark:border-white/[0.05] bg-black/5 dark:bg-black/40 cursor-not-allowed'
+                        : isSelected
+                          ? 'border-slate-800/40 dark:border-white/50 bg-slate-100/90 dark:bg-white/[0.1] shadow-sm ring-1 ring-slate-800/20 dark:ring-white/20'
+                          : 'border-black/[0.08] dark:border-white/[0.08] bg-black/[0.02] dark:bg-black/20 hover:border-black/20 dark:hover:border-white/20 hover:bg-black/[0.05] dark:hover:bg-white/[0.04]'
+                        }`}
+                    >
+                      {/* Radio Indicator & Details */}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${isSelected && saleStatus.canPurchase
+                            ? 'border-slate-900 bg-slate-900 dark:border-white dark:bg-white text-white dark:text-black'
+                            : 'border-slate-400/60 dark:border-white/30 bg-transparent'
+                            }`}
+                        >
+                          {isSelected && saleStatus.canPurchase && (
+                            <div className="w-1.5 h-1.5 rounded-full bg-white dark:bg-black" />
+                          )}
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold text-white truncate">
+                              {ticket.name}
+                            </span>
+
+                            {/* Presale / Sale Date Status Badge */}
+                            {saleStatus.badgeText && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${saleStatus.badgeClass}`}
+                              >
+                                {saleStatus.badgeText}
+                              </span>
+                            )}
+                          </div>
+
+                          {ticket.description && (
+                            <div className={`text-xs mt-1 leading-relaxed ${isSelected ? 'text-white/80 whitespace-pre-line' : 'text-white/50 line-clamp-1'}`}>
+                              {ticket.description}
+                            </div>
+                          )}
+
+                          {remaining !== null && (
+                            <div className="text-[11px] text-white/50 mt-1 flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-white/40" />
+                              <span>{remaining} spots remaining</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Ticket Price */}
+                      <div className="text-right flex-shrink-0">
+                        {isFree ? (
+                          <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-white/10 text-white">
+                            FREE
+                          </span>
+                        ) : (
+                          <span className="text-sm font-extrabold text-white">
+                            {ticket.currency} {ticket.price.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Approval Notice if Selected Ticket or Event Requires Approval */}
+              {(selectedTicket?.requireApproval || event.requireApproval) && (
+                <div className="px-5 pt-1 pb-1">
+                  <div className="flex items-start gap-2.5 px-3 py-2 rounded-xl bg-black/25 border border-white/[0.08] text-xs">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 flex-shrink-0" />
+                    <div>
+                      <div className="font-semibold text-white">Approval Required</div>
+                      <div className="text-[11px] text-white/60">
+                        Your registration for {selectedTicket?.name} is subject to host approval before ticket issuance.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ================= OPTIONAL MERCHANDISE SECTION ================= */}
+              {event.merchandises && event.merchandises.length > 0 && (
+                <div className="px-5 pt-3 border-t border-white/[0.08] mt-2">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <div>
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <ShoppingBag className="w-3.5 h-3.5 text-purple-400" />
+                        <span>Event Merchandise & Add-ons</span>
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-white/10 text-white/70">
+                          Optional
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-white/50 mt-0.5">
+                        Add official items to your ticket before checkout
+                      </div>
+                    </div>
+                    {/* {selectedMerchList.length > 0 && (
+                      <span className="text-xs font-bold text-purple-300">
+                        +{currencyDisplay} {totalMerchCost.toLocaleString()}
+                      </span>
+                    )} */}
+                  </div>
+
+                  <div className="space-y-2">
+                    {event.merchandises.map((item, idx) => {
+                      const merchId = item.id || `merch-${idx}`;
+                      const qty = selectedMerchQuantities[merchId] || 0;
+                      const isSelected = qty > 0;
+                      const isFree = item.price === 0;
+
+                      return (
+                        <div
+                          key={merchId}
+                          className={`p-3 rounded-xl border transition-all flex items-center justify-between gap-3 ${isSelected
+                            ? 'border-purple-500/50 bg-purple-500/[0.08]'
+                            : 'border-white/[0.08] bg-black/20 hover:border-white/20 hover:bg-white/[0.02]'
+                            }`}
+                        >
+                          {/* Image & Info */}
+                          <div className="flex items-center gap-3 min-w-0">
+                            {item.imageUrl ? (
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                className="w-11 h-11 rounded-lg object-cover bg-white/5 border border-white/10 flex-shrink-0"
+                              />
+                            ) : (
+                              <div className="w-11 h-11 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center flex-shrink-0 text-white/40">
+                                <Tag className="w-4 h-4 text-white/40" />
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-bold text-white truncate flex items-center gap-1.5">
+                                <span>{item.name}</span>
+                                {item.stock && item.stock > 0 && (
+                                  <span className="text-[10px] text-white/40 font-normal">
+                                    ({item.stock} left)
+                                  </span>
+                                )}
+                              </div>
+                              {item.description && (
+                                <div className="text-[11px] text-white/50 line-clamp-1 mt-0.5">
+                                  {item.description}
+                                </div>
+                              )}
+                              <div className="text-xs font-bold text-white/90 mt-0.5">
+                                {isFree
+                                  ? 'FREE'
+                                  : `${item.currency || 'IDR'} ${item.price.toLocaleString()}`}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Add / Toggle Controls (1 item per product) */}
+                          <div className="flex items-center flex-shrink-0">
+                            {qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateMerchQuantity(merchId, 1, item.stock)}
+                                className="px-3 py-1.5 rounded-lg border border-white/20 hover:border-white/40 hover:bg-white/10 text-xs font-semibold transition-all flex items-center gap-1 active:scale-95 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateMerchQuantity(merchId, -1, item.stock)}
+                                className="px-3 py-1.5 rounded-lg border border-purple-500/40 bg-purple-500/20 hover:bg-purple-500/30 text-xs font-semibold transition-all flex items-center gap-1 active:scale-95 cursor-pointer"
+                                title="Click to remove"
+                              >
+                                <Check className="w-3.5 h-3.5 text-purple-300" />
+                                <span>Added</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Order Breakdown if merchandise selected or ticket has price */}
+              {(selectedMerchList.length > 0 || ticketCost > 0) && (
+                <div className="px-5 pt-3">
+                  <div className="p-3 rounded-xl bg-black/30 border border-white/[0.08] text-xs space-y-1.5">
+                    <div className="flex justify-between text-white/70">
+                      <span>{selectedTicket?.name || 'Selected Ticket'}</span>
+                      <span className="font-semibold text-white">
+                        {ticketCost === 0 ? 'FREE' : `${currencyDisplay} ${ticketCost.toLocaleString()}`}
+                      </span>
+                    </div>
+                    {selectedMerchList.length > 0 && (
+                      <div className="flex justify-between text-white/70">
+                        <span>
+                          Merchandise ({selectedMerchList.reduce((c, m) => c + m.quantity, 0)} items)
+                        </span>
+                        <span className="font-semibold text-purple-300">
+                          +{currencyDisplay} {totalMerchCost.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                    <div className="border-t border-white/[0.08] pt-1.5 flex justify-between font-bold text-white text-sm">
+                      <span>Total Amount</span>
+                      <span className="text-emerald-400 font-mono">
+                        {totalCost === 0 ? 'FREE' : `${currencyDisplay} ${totalCost.toLocaleString()}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Divider */}
+              <div className="border-t border-white/[0.08] my-3" />
+
+              {/* Welcome text & Clean Solid White Button */}
+              <div className="px-5 pb-5 space-y-3">
+                <p className="text-xs text-white/90 font-medium">
+                  {isPast
+                    ? 'This event has ended. Registrations are closed.'
+                    : 'Welcome! To join the event, please select a ticket and register below.'}
+                </p>
+
+                <button
+                  type="button"
+                  disabled={isPast || !selectedTicketSaleStatus.canPurchase}
+                  onClick={() => setIsRsvpOpen(true)}
+                  className={`w-full py-3.5 rounded-xl font-extrabold text-sm sm:text-base transition-all shadow-md active:scale-[0.99] ${!isPast && selectedTicketSaleStatus.canPurchase
+                    ? 'bg-white hover:bg-white/90 text-black cursor-pointer'
+                    : 'bg-white/10 text-white/40 cursor-not-allowed border border-white/10'
+                    }`}
+                >
+                  <span className="text-black font-extrabold">
+                    {isPast
+                      ? 'Event Ended'
+                      : !selectedTicketSaleStatus.canPurchase
+                        ? (selectedTicketSaleStatus.badgeText || 'Ticket Unavailable')
+                        : selectedTicket?.requireApproval || event.requireApproval
+                          ? 'Request to Join'
+                          : totalCost > 0
+                            ? `Register & Pay ${currencyDisplay} ${totalCost.toLocaleString()}`
+                            : 'Register Now'}
+                  </span>
+                </button>
+
+                {/* {isOwner && (
+                  <div className="flex items-center gap-2 pt-1">
+                    {canEdit ? (
+                      <Link
+                        href={`/create?edit=${event.slug}`}
+                        className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-all flex items-center justify-center gap-1.5 border border-white/15 active:scale-95"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Edit Event</span>
+                      </Link>
+                    ) : (
+                      <div className="flex-1 py-2 px-2.5 rounded-xl bg-white/5 border border-white/10 text-white/50 text-[11px] text-center font-medium">
+                        {isOngoing ? 'Editing Locked (Ongoing)' : 'Event Concluded'}
+                      </div>
+                    )}
+                    <Link
+                      href={`/manage/${event.slug}`}
+                      className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-all flex items-center justify-center gap-1.5 border border-white/15 active:scale-95"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Manage Event</span>
+                    </Link>
+                  </div>
+                )} */}
+              </div>
+            </div>
+
+            {/* ================= ABOUT EVENT SECTION ================= */}
+            <div className="space-y-3 pt-2">
+              <h3 className="text-xs font-semibold text-white/50">About Event</h3>
+
+              <div className="text-sm text-white/90 leading-relaxed space-y-3 whitespace-pre-line">
+                {event.description || 'No description provided for this event.'}
+              </div>
+            </div>
+
+            {/* ================= LOCATION SECTION & MAP ================= */}
+            <div className="space-y-3 pt-4">
+              <h3 className="text-xs font-semibold text-white/50">Location</h3>
+
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-white">
+                  {event.locationType === 'online'
+                    ? 'Online Stream'
+                    : event.address || event.city || 'Event Location'}
+                </div>
+                <div className="text-xs text-white/60 leading-relaxed">
+                  {event.locationType === 'online'
+                    ? 'Join from anywhere via web browser or phone.'
+                    : event.city
+                      ? `${event.address ? `${event.address}, ` : ''}${event.city}${event.region ? `, ${event.region}` : ''}`
+                      : event.address || 'Address provided upon registration'}
+                </div>
+              </div>
+
+              {/* Stylized Google Map Frame (Only for offline events) */}
+              {event.locationType !== 'online' && (
+                <div className="w-full h-56 rounded-2xl overflow-hidden relative border border-white/10 shadow-lg mt-3 bg-[#111f12]">
+                  <iframe
+                    title="Event Location Map"
+                    src={`https://maps.google.com/maps?q=${locationQuery}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
+                    className="w-full h-full border-0 filter brightness-[0.92] contrast-[1.05]"
+                    loading="lazy"
+                  />
+
+                  {/* Top Left "Open in Maps ↗" Pill */}
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/95 hover:bg-white text-black text-xs font-bold shadow-md transition-all hover:scale-105"
+                  >
+                    <span>Open in Maps</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </a>
+
+                  {/* Bottom Right Fullscreen Icon */}
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="absolute bottom-3 right-3 p-2 rounded-lg bg-white/90 hover:bg-white text-black shadow-md transition-all"
+                    title="Expand map"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ================= EXACT FOOTER FROM SCREENSHOT (WITHOUT PRICING) ================= */}
+      <footer className="border-t border-white/[0.08] mt-16 py-6 text-xs text-white/50 event-detail-footer">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+          {/* Left: Brand Star & Links (No Pricing) */}
+          <div className="flex items-center gap-5">
+            {/* <Link href="/" className="text-white/60 hover:text-white transition-colors text-sm">
+            ✦
+          </Link> */}
+            <Link href="/" className="flex items-center gap-2 group flex-shrink-0">
+              <span className="text-sm sm:text-sm font-extrabold tracking-tight text-white flex items-center gap-1.5 font-sans">
+                <span>helio</span>
+                <span className="text-blue-500 text-[12px] transform -translate-y-1">✦</span>
+              </span>
+            </Link>
+            <Link href="/discover" className="hover:text-white transition-colors">
+              Discover
+            </Link>
+            <a
+              href="mailto:support@helio.events"
+              className="hover:text-white transition-colors"
+            >
+              Help
+            </a>
+          </div>
+
+          {/* Right: Socials & Get the App */}
+          <div className="flex items-center gap-4">
+            <a
+              href="https:/instagram.com"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white transition-colors"
+              title="Instagram"
+            >
+              <Instagram className="w-4 h-4" />
+            </a>
+            <a
+              href="https:/x.com"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white transition-colors text-xs font-mono text-[22px]"
+              title="X"
+            >
+              𝕏
+            </a>
+            <a
+              href="mailto:hello@helio.events"
+              className="hover:text-white transition-colors text-xs"
+              title="Contact"
+            >
+              <MailIcon className="w-4 h-4" />
+            </a>
+            <button
+              type="button"
+              className="px-3 py-1 rounded-full border border-white/20 hover:border-white/40 text-xs font-medium text-white transition-all ml-1"
+            >
+              Get the App
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* RSVP Modal with Selected Ticket ID & Selected Merchandise */}
+      <RsvpModal
+        event={event}
+        isOpen={isRsvpOpen}
+        onClose={() => setIsRsvpOpen(false)}
+        initialTicketId={selectedTicketId}
+        selectedMerchandise={selectedMerchList}
+        onSuccess={() => {
+          router.refresh();
+        }}
+      />
+    </div>
+  );
+}
