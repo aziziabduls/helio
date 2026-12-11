@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import QRCode from 'qrcode';
 import React, { Suspense, useEffect, useState } from 'react';
 
 function ProfileContent() {
@@ -46,6 +47,7 @@ function ProfileContent() {
   const [activeTab, setActiveTab] = useState<'tickets' | 'hosting' | 'calendars'>('tickets');
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<Registration | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   // Edit form state
   const [editName, setEditName] = useState('');
@@ -55,6 +57,41 @@ function ProfileContent() {
   const [editTwitter, setEditTwitter] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (
+      !selectedTicket ||
+      (selectedTicket.status !== 'APPROVED' && selectedTicket.status !== 'CHECKED_IN')
+    ) {
+      setQrDataUrl(null);
+      return;
+    }
+
+    if (selectedTicket.qrCode) {
+      setQrDataUrl(selectedTicket.qrCode);
+      return;
+    }
+
+    QRCode.toDataURL(selectedTicket.ticketKey, {
+      width: 240,
+      margin: 2,
+      color: {
+        dark: '#0B0E14',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedTicket]);
 
   useEffect(() => {
     if (user) {
@@ -383,21 +420,38 @@ function ProfileContent() {
 
                       <div className="text-xs text-white/50 flex items-center gap-2 pt-1">
                         <span>Ticket: <strong className="text-white/80">{reg.ticket?.name || 'General Admission'}</strong></span>
-                        <span>•</span>
-                        <span>Key: <code className="text-white/70 font-mono text-[11px]">{reg.ticketKey}</code></span>
+                        {/* <span>•</span>
+                        <span>Key: <code className="text-white/70 font-mono text-[11px]">{reg.ticketKey}</code></span> */}
+                      </div>
+                      <div className="flex items-center gap-2 self-end sm:self-center">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTicket(reg)}
+                          className="luma-btn luma-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <QrCode className="w-4 h-4 text-blue-400" />
+                          <span>MyPass</span>
+                        </button>
+                        <Link
+                          href={`/${reg.event?.slug}`}
+                          className="p-2 rounded-full hover:bg-white/[0.08] text-white/50 hover:text-white transition-colors"
+                          title="View Event Page"
+                        >
+                          <ExternalLink className="w-4 h-4" />
+                        </Link>
                       </div>
                     </div>
                   </div>
 
                   {/* QR Code Pass CTA */}
-                  <div className="flex items-center gap-2 self-end sm:self-center">
+                  {/* <div className="flex items-center gap-2 self-end sm:self-center">
                     <button
                       type="button"
                       onClick={() => setSelectedTicket(reg)}
                       className="luma-btn luma-btn-secondary px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5"
                     >
                       <QrCode className="w-4 h-4 text-blue-400" />
-                      <span>View Pass</span>
+                      <span>MyPass</span>
                     </button>
                     <Link
                       href={`/${reg.event?.slug}`}
@@ -406,7 +460,7 @@ function ProfileContent() {
                     >
                       <ExternalLink className="w-4 h-4" />
                     </Link>
-                  </div>
+                  </div> */}
                 </div>
               ))}
             </div>
@@ -703,22 +757,32 @@ function ProfileContent() {
               </p>
             </div>
 
-            {selectedTicket.qrCode && (
-              <div className="w-48 h-48 bg-white p-2.5 rounded-2xl mx-auto overflow-hidden shadow-xl ring-2 ring-blue-500/30">
-                <img
-                  src={selectedTicket.qrCode}
-                  alt="Ticket QR Code"
-                  className="w-full h-full object-contain"
-                />
+            {(selectedTicket.status === 'APPROVED' || selectedTicket.status === 'CHECKED_IN') ? (
+              qrDataUrl && (
+                <div className="w-48 h-48 bg-white p-2.5 rounded-2xl mx-auto overflow-hidden shadow-xl ring-2 ring-blue-500/30">
+                  <img
+                    src={qrDataUrl}
+                    alt="Ticket QR Code"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              )
+            ) : (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs">
+                {selectedTicket.status === 'PENDING'
+                  ? 'Menunggu persetujuan host. QR Code dan Pass ID akan muncul setelah di-approve.'
+                  : 'Registrasi tidak disetujui oleh host.'}
               </div>
             )}
 
             <div className="p-3 bg-white/[0.04] border border-white/[0.08] rounded-xl text-left space-y-1">
               <div className="text-[11px] text-white/40">Ticket Holder</div>
               <div className="text-xs font-semibold text-white">{selectedTicket.name}</div>
-              <div className="text-[11px] text-white/50 font-mono pt-1">
-                Pass ID: {selectedTicket.ticketKey}
-              </div>
+              {(selectedTicket.status === 'APPROVED' || selectedTicket.status === 'CHECKED_IN') && (
+                <div className="text-[11px] text-white/50 font-mono pt-1">
+                  Pass ID: {selectedTicket.ticketKey}
+                </div>
+              )}
             </div>
 
             <button
