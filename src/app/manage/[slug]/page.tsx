@@ -1,21 +1,98 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Users,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  Download,
-  Search,
-  ExternalLink,
-  QrCode,
   ArrowLeft,
+  Calendar,
   Check,
+  Download,
+  ExternalLink,
+  MapPin,
+  Pencil,
+  Search,
+  Users,
+  X,
 } from 'lucide-react';
-import { EventItem, Registration, fetchEventBySlug, fetchGuests, updateRegistrationStatus } from '@/lib/api';
+import QrCheckInScanner from '@/components/QrCheckInScanner';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { toast } from '@/components/ui/sonner';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  EventItem,
+  Registration,
+  fetchEventBySlug,
+  fetchGuests,
+  updateRegistrationStatus,
+} from '@/lib/api';
+import { formatEventDate } from '@/lib/utils';
+
+type StatusFilter = 'ALL' | 'PENDING' | 'APPROVED' | 'CHECKED_IN' | 'REJECTED';
+
+const STATUS_TABS: { value: StatusFilter; label: string }[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'CHECKED_IN', label: 'Checked in' },
+  { value: 'REJECTED', label: 'Declined' },
+];
+
+const STATUS_META: Record<
+  Registration['status'],
+  { label: string; dotClass: string; badgeClass: string }
+> = {
+  APPROVED: {
+    label: 'Approved',
+    dotClass: 'bg-[#4cc38a]',
+    badgeClass: 'bg-[#4cc38a]/10 text-[#4cc38a] border-[#4cc38a]/20',
+  },
+  PENDING: {
+    label: 'Pending',
+    dotClass: 'bg-[#e5a93c]',
+    badgeClass: 'bg-[#e5a93c]/10 text-[#e5a93c] border-[#e5a93c]/20',
+  },
+  CHECKED_IN: {
+    label: 'Checked in',
+    dotClass: 'bg-[#3b82f6]',
+    badgeClass: 'bg-[#3b82f6]/10 text-[#60a5fa] border-[#3b82f6]/20',
+  },
+  REJECTED: {
+    label: 'Declined',
+    dotClass: 'bg-[#e5484d]',
+    badgeClass: 'bg-[#e5484d]/10 text-[#e5484d] border-[#e5484d]/20',
+  },
+};
+
+function formatShortDate(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
 
 export default function ManageEventPage() {
   const params = useParams();
@@ -25,47 +102,61 @@ export default function ManageEventPage() {
   const [guests, setGuests] = useState<Registration[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [workspaceTab, setWorkspaceTab] = useState<'guests' | 'tickets'>('guests');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [selectedGuest, setSelectedGuest] = useState<Registration | null>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       const evt = await fetchEventBySlug(slug);
       setEvent(evt);
       const guestList = await fetchGuests(evt.id);
       setGuests(guestList);
+      setSelectedGuest((prev) =>
+        prev ? guestList.find((g) => g.id === prev.id) || null : null
+      );
     } catch (err) {
       console.error('Failed to load manage data:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [slug]);
 
   useEffect(() => {
     if (slug) loadData();
-  }, [slug]);
+  }, [slug, loadData]);
 
-  const handleStatusChange = async (registrationId: string, newStatus: string) => {
+  const handleStatusChange = async (
+    registrationId: string,
+    newStatus: Registration['status']
+  ) => {
     setUpdatingId(registrationId);
     try {
       await updateRegistrationStatus(registrationId, newStatus);
       await loadData();
-    } catch (err) {
-      console.error('Failed to update status:', err);
+      const label = STATUS_META[newStatus].label;
+      toast.success(`Guest marked as ${label}`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to update status';
+      toast.error(message);
     } finally {
       setUpdatingId(null);
     }
   };
 
   const exportCSV = () => {
-    if (!guests.length) return;
+    if (!guests.length) {
+      toast.info('No guests to export');
+      return;
+    }
     const headers = ['Name', 'Email', 'Ticket', 'Status', 'Date', 'TicketKey'];
     const rows = guests.map((g) => [
-      `"${g.name}"`,
-      `"${g.email}"`,
-      `"${g.ticket?.name || 'General Admission'}"`,
+      `"${g.name.replace(/"/g, '""')}"`,
+      `"${g.email.replace(/"/g, '""')}"`,
+      `"${(g.ticket?.name || 'General Admission').replace(/"/g, '""')}"`,
       `"${g.status}"`,
-      `"${new Date(g.createdAt).toLocaleDateString()}"`,
+      `"${formatShortDate(g.createdAt)}"`,
       `"${g.ticketKey}"`,
     ]);
     const csvContent =
@@ -78,231 +169,676 @@ export default function ManageEventPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    toast.success('Attendee CSV downloaded');
   };
+
+  const counts = useMemo(() => {
+    const approved = guests.filter((g) => g.status === 'APPROVED').length;
+    const pending = guests.filter((g) => g.status === 'PENDING').length;
+    const checkedIn = guests.filter((g) => g.status === 'CHECKED_IN').length;
+    const rejected = guests.filter((g) => g.status === 'REJECTED').length;
+    return {
+      ALL: guests.length,
+      APPROVED: approved,
+      PENDING: pending,
+      CHECKED_IN: checkedIn,
+      REJECTED: rejected,
+      confirmed: approved + checkedIn,
+    };
+  }, [guests]);
+
+  const filteredGuests = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return guests.filter((g) => {
+      const matchesSearch =
+        !q ||
+        g.name.toLowerCase().includes(q) ||
+        g.email.toLowerCase().includes(q) ||
+        g.ticketKey.toLowerCase().includes(q);
+      const matchesFilter = statusFilter === 'ALL' || g.status === statusFilter;
+      return matchesSearch && matchesFilter;
+    });
+  }, [guests, search, statusFilter]);
+
+  const ticketBreakdown = useMemo(() => {
+    if (!event) return [];
+    const tally = new Map<string, number>();
+    for (const g of guests) {
+      if (g.status === 'REJECTED') continue;
+      const key = g.ticketId || g.ticket?.name || 'default';
+      tally.set(key, (tally.get(key) || 0) + 1);
+    }
+    return event.tickets.map((t) => ({
+      ...t,
+      soldCount: tally.get(t.id) ?? tally.get(t.name) ?? 0,
+    }));
+  }, [event, guests]);
 
   if (loading) {
     return (
-      <div className="py-32 text-center space-y-4">
-        <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="text-sm text-white/50">Loading guest management dashboard...</p>
+      <div className="max-w-6xl mx-auto px-6 pt-12 pb-20">
+        <div className="rounded-xl border border-white/[0.08] bg-[#11141c] p-12 text-center space-y-3">
+          <div className="w-6 h-6 border-2 border-[#3b82f6] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm text-[#a3a9b8]">Loading guest manifest</p>
+        </div>
       </div>
     );
   }
 
   if (!event) {
     return (
-      <div className="max-w-md mx-auto py-32 text-center space-y-4">
-        <h2 className="text-xl font-bold text-white">Event Not Found</h2>
-        <Link href="/" className="inline-block luma-btn luma-btn-primary px-4 py-2 text-sm">
-          Return Home
-        </Link>
+      <div className="max-w-md mx-auto px-6 py-24 text-center space-y-4">
+        <h1 className="text-xl font-medium text-[#eef0f5]">Event not found</h1>
+        <p className="text-sm text-[#a3a9b8]">
+          The event you are trying to manage does not exist or could not be loaded.
+        </p>
+        <Button asChild className="rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90">
+          <Link href="/">Return home</Link>
+        </Button>
       </div>
     );
   }
 
-  // Filtered guests
-  const filteredGuests = guests.filter((g) => {
-    const matchesSearch =
-      g.name.toLowerCase().includes(search.toLowerCase()) ||
-      g.email.toLowerCase().includes(search.toLowerCase());
-    const matchesFilter = statusFilter === 'ALL' || g.status === statusFilter;
-    return matchesSearch && matchesFilter;
-  });
+  const capacityTarget = event.maxCapacity || null;
+  const capacityPct = capacityTarget
+    ? Math.min(100, Math.round((counts.confirmed / capacityTarget) * 100))
+    : null;
+  const checkInPct =
+    counts.confirmed > 0 ? Math.round((counts.CHECKED_IN / counts.confirmed) * 100) : 0;
 
-  const totalCount = guests.length;
-  const approvedCount = guests.filter((g) => g.status === 'APPROVED').length;
-  const pendingCount = guests.filter((g) => g.status === 'PENDING').length;
-  const checkedInCount = guests.filter((g) => g.status === 'CHECKED_IN').length;
+  const locationSummary =
+    event.locationType === 'online'
+      ? 'Online'
+      : [event.city, event.country].filter(Boolean).join(', ') || event.address || 'Location TBA';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-20 space-y-8">
-      {/* Top back navigation */}
-      <div className="flex items-center justify-between">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 pb-20 space-y-8">
+      {/* Top action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
           href={`/${event.slug}`}
-          className="inline-flex items-center gap-2 text-xs text-white/60 hover:text-white transition-colors"
+          className="inline-flex items-center gap-2 text-sm text-[#a3a9b8] hover:text-[#eef0f5] transition-colors duration-150"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>View Public Event Page</span>
+          <ArrowLeft className="w-4 h-4 stroke-[1.5] text-[#7a8296]" />
+          <span>Back to event</span>
         </Link>
 
-        <button
-          onClick={exportCSV}
-          className="luma-btn luma-btn-secondary px-3.5 py-1.5 text-xs font-medium flex items-center gap-1.5"
-        >
-          <Download className="w-3.5 h-3.5" />
-          Export Attendees CSV
-        </button>
-      </div>
+        <div className="flex items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5] hover:bg-[#222734] text-xs font-medium gap-2 transition-colors duration-150 active:scale-[0.98]"
+          >
+            <Link href={`/create?edit=${event.slug}`}>
+              <Pencil className="w-4 h-4 stroke-[1.5] text-[#a3a9b8]" />
+              <span>Edit event</span>
+            </Link>
+          </Button>
 
-      {/* Header Info */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/[0.08]">
-        <div>
-          <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">
-            Host Dashboard
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
-            {event.name}
-          </h1>
-          <p className="text-xs text-white/50 mt-1">
-            Manage registrations, review applications, and check in attendees at the door.
-          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={exportCSV}
+            className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5] hover:bg-[#222734] text-xs font-medium gap-2 transition-colors duration-150 active:scale-[0.98]"
+          >
+            <Download className="w-4 h-4 stroke-[1.5] text-[#a3a9b8]" />
+            <span>Export CSV</span>
+          </Button>
         </div>
       </div>
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="luma-card p-4 space-y-1">
-          <div className="text-xs text-white/50 font-medium">Total Registered</div>
-          <div className="text-2xl font-extrabold text-white">{totalCount}</div>
-        </div>
+      {/* Event Context Header + Capacity Moment */}
+      <Card className="rounded-2xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none">
+        <CardContent className="p-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-16 h-20 rounded-xl overflow-hidden bg-[#1a1e28] border border-white/[0.08] flex-shrink-0">
+                <img
+                  src={event.coverUrl}
+                  alt={event.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
 
-        <div className="luma-card p-4 space-y-1">
-          <div className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Approved
-          </div>
-          <div className="text-2xl font-extrabold text-emerald-300">{approvedCount}</div>
-        </div>
+              <div className="space-y-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#7a8296]">
+                  <span>Host desk</span>
+                  <span aria-hidden="true">/</span>
+                  <span className="font-mono text-[#a3a9b8]">{event.slug}</span>
+                </div>
 
-        <div className="luma-card p-4 space-y-1">
-          <div className="text-xs text-amber-400 font-medium flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5" /> Pending Review
-          </div>
-          <div className="text-2xl font-extrabold text-amber-300">{pendingCount}</div>
-        </div>
+                <h1 className="text-2xl sm:text-[32px] font-medium tracking-[-0.02em] leading-[1.15] text-[#eef0f5]">
+                  {event.name}
+                </h1>
 
-        <div className="luma-card p-4 space-y-1">
-          <div className="text-xs text-blue-400 font-medium flex items-center gap-1">
-            <QrCode className="w-3.5 h-3.5" /> Checked In
-          </div>
-          <div className="text-2xl font-extrabold text-blue-300">{checkedInCount}</div>
-        </div>
-      </div>
-
-      {/* Guest List Controls */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          {/* Status filters */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
-            {['ALL', 'PENDING', 'APPROVED', 'CHECKED_IN', 'REJECTED'].map((st) => (
-              <button
-                key={st}
-                onClick={() => setStatusFilter(st)}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
-                  statusFilter === st
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-white/[0.05] text-white/60 hover:text-white'
-                }`}
-              >
-                {st}
-              </button>
-            ))}
-          </div>
-
-          {/* Search box */}
-          <div className="relative min-w-[200px] sm:w-64">
-            <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search by name or email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 rounded-full bg-white/[0.05] border border-white/[0.08] text-xs text-white placeholder-white/40 focus:outline-none focus:border-blue-500"
-            />
-          </div>
-        </div>
-
-        {/* Table of Guests */}
-        <div className="luma-card overflow-hidden">
-          {filteredGuests.length === 0 ? (
-            <div className="p-12 text-center text-xs text-white/40 space-y-2">
-              <Users className="w-8 h-8 mx-auto text-white/20" />
-              <p>No attendees found matching filter.</p>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[#a3a9b8]">
+                  <span className="inline-flex items-center gap-2">
+                    <Calendar className="w-4 h-4 stroke-[1.5] text-[#7a8296]" />
+                    <span>{formatEventDate(event.startAt)}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <MapPin className="w-4 h-4 stroke-[1.5] text-[#7a8296]" />
+                    <span>{locationSummary}</span>
+                  </span>
+                </div>
+              </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-white/[0.03] text-white/50 border-b border-white/[0.06] font-semibold uppercase tracking-wider text-[10px]">
-                  <tr>
-                    <th className="py-3 px-4">Attendee</th>
-                    <th className="py-3 px-4">Ticket</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Registered</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.04]">
-                  {filteredGuests.map((guest) => (
-                    <tr key={guest.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-white">{guest.name}</div>
-                        <div className="text-[11px] text-white/40">{guest.email}</div>
-                      </td>
-                      <td className="py-3 px-4 text-white/70">
-                        {guest.ticket?.name || 'General Admission'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            guest.status === 'APPROVED'
-                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                              : guest.status === 'PENDING'
-                              ? 'bg-amber-500/10 text-amber-300 border border-amber-500/20'
-                              : guest.status === 'CHECKED_IN'
-                              ? 'bg-blue-500/10 text-blue-300 border border-blue-500/20'
-                              : 'bg-red-500/10 text-red-400 border border-red-500/20'
-                          }`}
-                        >
-                          {guest.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-white/50">
-                        {new Date(guest.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-right space-x-1.5">
-                        {guest.status === 'PENDING' && (
-                          <>
-                            <button
-                              disabled={updatingId === guest.id}
-                              onClick={() => handleStatusChange(guest.id, 'APPROVED')}
-                              className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-[11px] transition-colors"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              disabled={updatingId === guest.id}
-                              onClick={() => handleStatusChange(guest.id, 'REJECTED')}
-                              className="px-2 py-1 rounded-md bg-white/[0.08] hover:bg-red-500/20 text-white/70 hover:text-red-400 text-[11px] transition-colors"
-                            >
-                              Decline
-                            </button>
-                          </>
-                        )}
 
-                        {guest.status === 'APPROVED' && (
-                          <button
-                            disabled={updatingId === guest.id}
-                            onClick={() => handleStatusChange(guest.id, 'CHECKED_IN')}
-                            className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-medium text-[11px] transition-colors"
-                          >
-                            Check In
-                          </button>
-                        )}
+            {/* Capacity / Door check-in meter */}
+            <div className="w-full lg:w-80 rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4 space-y-3 flex-shrink-0">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-xs text-[#a3a9b8]">
+                  {capacityTarget ? 'Room capacity' : 'Confirmed passes'}
+                </span>
+                <span className="text-sm font-medium tabular-nums text-[#eef0f5]">
+                  {counts.confirmed}
+                  {capacityTarget ? ` / ${capacityTarget}` : ''}
+                </span>
+              </div>
 
-                        {guest.status === 'CHECKED_IN' && (
-                          <span className="text-[11px] text-blue-400 flex items-center justify-end gap-1 font-medium">
-                            <Check className="w-3.5 h-3.5" /> Checked In
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="h-1.5 w-full rounded-sm bg-[#1a1e28] overflow-hidden">
+                <div
+                  className="h-full bg-[#3b82f6] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    width: `${
+                      capacityPct !== null
+                        ? capacityPct
+                        : counts.ALL > 0
+                          ? Math.round((counts.confirmed / counts.ALL) * 100)
+                          : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-[#7a8296] tabular-nums">
+                <span>
+                  {capacityPct !== null ? `${capacityPct}% filled` : `${counts.ALL} total requests`}
+                </span>
+                <span>{checkInPct}% checked in</span>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Compact Metric Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="rounded-xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none">
+          <CardHeader className="p-5 pb-2 space-y-0">
+            <CardTitle className="text-xs font-normal text-[#7a8296]">
+              Total registered
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-5 pt-0 space-y-1">
+            <div className="text-[28px] font-medium leading-none tabular-nums text-[#eef0f5]">
+              {counts.ALL}
+            </div>
+            <p className="text-xs text-[#7a8296] tabular-nums">
+              {counts.REJECTED} declined
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none">
+          <CardHeader className="p-5 pb-2 space-y-0">
+            <CardTitle className="text-xs font-normal text-[#7a8296]">
+              Approved
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-5 pt-0 space-y-1">
+            <div className="text-[28px] font-medium leading-none tabular-nums text-[#eef0f5]">
+              {counts.APPROVED}
+            </div>
+            <p className="text-xs text-[#4cc38a] tabular-nums">
+              Ready for check-in
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none">
+          <CardHeader className="p-5 pb-2 space-y-0">
+            <CardTitle className="text-xs font-normal text-[#7a8296]">
+              Pending review
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-5 pt-0 space-y-1">
+            <div className="text-[28px] font-medium leading-none tabular-nums text-[#eef0f5]">
+              {counts.PENDING}
+            </div>
+            <p className="text-xs text-[#e5a93c] tabular-nums">
+              {counts.PENDING > 0 ? 'Needs host decision' : 'Queue clear'}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none">
+          <CardHeader className="p-5 pb-2 space-y-0">
+            <CardTitle className="text-xs font-normal text-[#7a8296]">
+              Checked in
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-5 pt-0 space-y-1">
+            <div className="text-[28px] font-medium leading-none tabular-nums text-[#eef0f5]">
+              {counts.CHECKED_IN}
+            </div>
+            <p className="text-xs text-[#a3a9b8] tabular-nums">
+              {checkInPct}% of confirmed
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Door Check-in QR Scanner & Scanned Attendees */}
+      <QrCheckInScanner
+        guests={guests}
+        onCheckIn={(id) => handleStatusChange(id, 'CHECKED_IN')}
+      />
+
+      {/* Main Workspace Tabs (Guests / Ticket Tiers) */}
+      <Tabs
+        value={workspaceTab}
+        onValueChange={(v) => setWorkspaceTab(v as 'guests' | 'tickets')}
+        className="space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <TabsList className="h-10 rounded-xl bg-[#11141c] border border-white/[0.08] p-1 w-fit">
+            <TabsTrigger
+              value="guests"
+              className="rounded-lg px-4 py-1.5 text-xs font-medium text-[#a3a9b8] data-[state=active]:bg-[#1a1e28] data-[state=active]:text-[#eef0f5] data-[state=active]:shadow-none transition-colors duration-150"
+            >
+              Guest manifest
+              <span className="ml-2 font-mono text-[11px] text-[#7a8296] tabular-nums">
+                {counts.ALL}
+              </span>
+            </TabsTrigger>
+            <TabsTrigger
+              value="tickets"
+              className="rounded-lg px-4 py-1.5 text-xs font-medium text-[#a3a9b8] data-[state=active]:bg-[#1a1e28] data-[state=active]:text-[#eef0f5] data-[state=active]:shadow-none transition-colors duration-150"
+            >
+              Ticket tiers
+              <span className="ml-2 font-mono text-[11px] text-[#7a8296] tabular-nums">
+                {event.tickets.length}
+              </span>
+            </TabsTrigger>
+          </TabsList>
+
+          {workspaceTab === 'guests' && (
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 stroke-[1.5] text-[#7a8296] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                type="text"
+                placeholder="Search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-9 pl-9 pr-3 rounded-lg bg-[#11141c] border-white/[0.08] text-sm text-[#eef0f5] placeholder:text-[#7a8296] focus-visible:border-[#3b82f6]"
+              />
             </div>
           )}
         </div>
-      </div>
+
+        {/* GUEST MANIFEST TAB */}
+        <TabsContent value="guests" className="mt-0 space-y-4">
+          {/* Status filter tabs */}
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as StatusFilter)}
+          >
+            <TabsList className="h-9 rounded-lg bg-[#11141c] border border-white/[0.08] p-1 w-full sm:w-fit overflow-x-auto justify-start">
+              {STATUS_TABS.map((tab) => (
+                <TabsTrigger
+                  key={tab.value}
+                  value={tab.value}
+                  className="rounded-md px-3 py-1 text-xs font-medium text-[#a3a9b8] data-[state=active]:bg-[#eef0f5] data-[state=active]:text-[#0b0d14] data-[state=active]:shadow-none transition-colors duration-150"
+                >
+                  <span>{tab.label}</span>
+                  <span className="ml-1.5 font-mono text-[11px] opacity-70 tabular-nums">
+                    {counts[tab.value]}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+
+          {/* Shadcn Table inside Card */}
+          <Card className="rounded-2xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none overflow-hidden">
+            {filteredGuests.length === 0 ? (
+              <div className="p-12 text-center space-y-2">
+                <Users className="w-5 h-5 stroke-[1.5] mx-auto text-[#7a8296]" />
+                <p className="text-sm font-medium text-[#eef0f5]">
+                  No guests match this view
+                </p>
+                <p className="text-xs text-[#7a8296]">
+                  Try clearing the search term or switching the status filter
+                </p>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader className="bg-[#0b0d14]/60">
+                  <TableRow className="border-white/[0.08] hover:bg-transparent">
+                    <TableHead className="h-11 px-5 text-xs font-medium text-[#7a8296]">
+                      Attendee
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Ticket
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Pass key
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Status
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Registered
+                    </TableHead>
+                    <TableHead className="h-11 px-5 text-right text-xs font-medium text-[#7a8296]">
+                      Actions
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+
+                <TableBody>
+                  {filteredGuests.map((guest) => {
+                    const meta = STATUS_META[guest.status];
+                    const isBusy = updatingId === guest.id;
+                    return (
+                      <TableRow
+                        key={guest.id}
+                        onClick={() => setSelectedGuest(guest)}
+                        className="border-white/[0.06] hover:bg-[#1a1e28]/60 cursor-pointer transition-colors duration-150"
+                      >
+                        <TableCell className="py-3.5 px-5">
+                          <div className="font-medium text-sm text-[#eef0f5]">
+                            {guest.name}
+                          </div>
+                          <div className="text-xs text-[#7a8296]">{guest.email}</div>
+                        </TableCell>
+
+                        <TableCell className="py-3.5 px-4 text-sm text-[#a3a9b8]">
+                          {guest.ticket?.name || 'General Admission'}
+                        </TableCell>
+
+                        <TableCell className="py-3.5 px-4">
+                          <code className="inline-block rounded-md border border-white/[0.08] bg-[#1a1e28] px-2 py-0.5 font-mono text-xs text-[#a3a9b8]">
+                            {guest.ticketKey}
+                          </code>
+                        </TableCell>
+
+                        <TableCell className="py-3.5 px-4">
+                          <Badge
+                            variant="outline"
+                            className={`rounded-md px-2 py-0.5 text-xs font-medium gap-1.5 ${meta.badgeClass}`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`}
+                            />
+                            <span>{meta.label}</span>
+                          </Badge>
+                        </TableCell>
+
+                        <TableCell className="py-3.5 px-4 text-xs text-[#7a8296] tabular-nums">
+                          {formatShortDate(guest.createdAt)}
+                        </TableCell>
+
+                        <TableCell
+                          className="py-3.5 px-5 text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {guest.status === 'PENDING' && (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={isBusy}
+                                  onClick={() => handleStatusChange(guest.id, 'APPROVED')}
+                                  className="h-8 rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90 px-3 text-xs font-medium shadow-none transition-colors duration-150 active:scale-[0.98]"
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  onClick={() => handleStatusChange(guest.id, 'REJECTED')}
+                                  className="h-8 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:text-[#e5484d] hover:border-[#e5484d]/30 px-2.5 text-xs font-medium transition-colors duration-150 active:scale-[0.98]"
+                                >
+                                  Decline
+                                </Button>
+                              </>
+                            )}
+
+                            {guest.status === 'APPROVED' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => handleStatusChange(guest.id, 'CHECKED_IN')}
+                                className="h-8 rounded-lg bg-[#3b82f6] text-white hover:bg-[#3b82f6]/90 px-3 text-xs font-medium shadow-none transition-colors duration-150 active:scale-[0.98]"
+                              >
+                                Check in
+                              </Button>
+                            )}
+
+                            {guest.status === 'CHECKED_IN' && (
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#60a5fa]">
+                                <Check className="w-4 h-4 stroke-[1.5]" />
+                                <span>Checked in</span>
+                              </span>
+                            )}
+
+                            {guest.status === 'REJECTED' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={isBusy}
+                                onClick={() => handleStatusChange(guest.id, 'APPROVED')}
+                                className="h-8 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:text-[#eef0f5] px-2.5 text-xs font-medium transition-colors duration-150"
+                              >
+                                Re-approve
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+        </TabsContent>
+
+        {/* TICKET TIERS TAB */}
+        <TabsContent value="tickets" className="mt-0">
+          <Card className="rounded-2xl border-white/[0.08] bg-[#11141c] shadow-none hover:border-white/[0.08] hover:shadow-none overflow-hidden">
+            {ticketBreakdown.length === 0 ? (
+              <div className="p-12 text-center space-y-2">
+                <p className="text-sm font-medium text-[#eef0f5]">
+                  No ticket tiers configured
+                </p>
+                <p className="text-xs text-[#7a8296]">
+                  Edit this event to configure ticket tiers and capacities
+                </p>
+              </div>
+            ) : (
+              <Table>
+                <TableHeader className="bg-[#0b0d14]/60">
+                  <TableRow className="border-white/[0.08] hover:bg-transparent">
+                    <TableHead className="h-11 px-5 text-xs font-medium text-[#7a8296]">
+                      Tier name
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Price
+                    </TableHead>
+                    <TableHead className="h-11 px-4 text-xs font-medium text-[#7a8296]">
+                      Approval
+                    </TableHead>
+                    <TableHead className="h-11 px-5 text-right text-xs font-medium text-[#7a8296]">
+                      Registrations
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {ticketBreakdown.map((tier) => (
+                    <TableRow
+                      key={tier.id}
+                      className="border-white/[0.06] hover:bg-[#1a1e28]/40 transition-colors duration-150"
+                    >
+                      <TableCell className="py-4 px-5">
+                        <div className="font-medium text-sm text-[#eef0f5]">{tier.name}</div>
+                        {tier.description && (
+                          <div className="text-xs text-[#7a8296] mt-0.5">
+                            {tier.description}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="py-4 px-4 text-sm tabular-nums text-[#a3a9b8]">
+                        {tier.price === 0
+                          ? 'Free'
+                          : `${tier.currency} ${tier.price.toLocaleString()}`}
+                      </TableCell>
+                      <TableCell className="py-4 px-4">
+                        <Badge
+                          variant="outline"
+                          className="rounded-md border-white/[0.08] bg-[#1a1e28] text-xs font-medium text-[#a3a9b8]"
+                        >
+                          {tier.requireApproval ? 'Host approval' : 'Instant'}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="py-4 px-5 text-right text-sm font-medium tabular-nums text-[#eef0f5]">
+                        {tier.soldCount}
+                        {tier.capacity ? (
+                          <span className="text-[#7a8296] font-normal"> / {tier.capacity}</span>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* Guest Inspector Dialog */}
+      <Dialog open={!!selectedGuest} onOpenChange={(open) => !open && setSelectedGuest(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl border-white/[0.08] bg-[#11141c] text-[#eef0f5] p-6 shadow-2xl">
+          {selectedGuest && (
+            <>
+              <DialogHeader className="space-y-1.5 text-left">
+                <div className="flex items-center justify-between gap-2 pr-6">
+                  <DialogTitle className="text-lg font-medium text-[#eef0f5]">
+                    {selectedGuest.name}
+                  </DialogTitle>
+                  <Badge
+                    variant="outline"
+                    className={`rounded-md px-2 py-0.5 text-xs font-medium gap-1.5 ${STATUS_META[selectedGuest.status].badgeClass}`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${STATUS_META[selectedGuest.status].dotClass}`}
+                    />
+                    <span>{STATUS_META[selectedGuest.status].label}</span>
+                  </Badge>
+                </div>
+                <DialogDescription className="text-xs text-[#a3a9b8]">
+                  {selectedGuest.email}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 pt-2">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[#7a8296]">Ticket tier</span>
+                    <span className="font-medium text-[#eef0f5]">
+                      {selectedGuest.ticket?.name || 'General Admission'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[#7a8296]">Pass key</span>
+                    <code className="font-mono text-[#eef0f5] bg-[#1a1e28] border border-white/[0.08] px-2 py-0.5 rounded-md">
+                      {selectedGuest.ticketKey}
+                    </code>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[#7a8296]">Registered</span>
+                    <span className="text-[#a3a9b8] tabular-nums">
+                      {formatShortDate(selectedGuest.createdAt)}
+                    </span>
+                  </div>
+                </div>
+
+                {selectedGuest.notes && (
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4 space-y-1">
+                    <div className="text-xs text-[#7a8296]">Notes</div>
+                    <p className="text-xs text-[#eef0f5] leading-relaxed">
+                      {selectedGuest.notes}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  {selectedGuest.status === 'PENDING' && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={updatingId === selectedGuest.id}
+                        onClick={() => handleStatusChange(selectedGuest.id, 'REJECTED')}
+                        className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#e5484d] hover:bg-[#e5484d]/10 gap-1.5"
+                      >
+                        <X className="w-4 h-4 stroke-[1.5]" />
+                        <span>Decline</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={updatingId === selectedGuest.id}
+                        onClick={() => handleStatusChange(selectedGuest.id, 'APPROVED')}
+                        className="h-9 rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90 gap-1.5"
+                      >
+                        <Check className="w-4 h-4 stroke-[1.5]" />
+                        <span>Approve & send pass</span>
+                      </Button>
+                    </>
+                  )}
+
+                  {selectedGuest.status === 'APPROVED' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={updatingId === selectedGuest.id}
+                      onClick={() => handleStatusChange(selectedGuest.id, 'CHECKED_IN')}
+                      className="h-9 rounded-lg bg-[#3b82f6] text-white hover:bg-[#3b82f6]/90 gap-1.5"
+                    >
+                      <Check className="w-4 h-4 stroke-[1.5]" />
+                      <span>Check in guest</span>
+                    </Button>
+                  )}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    asChild
+                    className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5]"
+                  >
+                    <Link href={`/${event.slug}`}>
+                      <ExternalLink className="w-4 h-4 stroke-[1.5] mr-1.5 text-[#a3a9b8]" />
+                      <span>Event page</span>
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

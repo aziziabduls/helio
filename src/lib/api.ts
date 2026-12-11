@@ -117,6 +117,7 @@ export interface Registration {
   qrCode?: string;
   notes?: string;
   createdAt: string;
+  checkedInAt?: string;
   event?: EventItem;
   ticket?: Ticket;
   user?: {
@@ -148,6 +149,7 @@ export interface UserProfile extends Host {
   updatedAt?: string;
   events?: EventItem[];
   calendars?: Calendar[];
+  followedCalendars?: Calendar[];
   registrations?: Registration[];
   _count?: {
     events: number;
@@ -270,6 +272,7 @@ function mapRegistrationRow(row: any): Registration {
     qrCode: row.qr_code ?? undefined,
     notes: row.notes ?? undefined,
     createdAt: row.created_at,
+    checkedInAt: row.checked_in_at ?? undefined,
     event: row.event ? mapEventRow(row.event) : undefined,
     ticket: row.ticket ? mapTicketRow(row.ticket) : undefined,
     user: row.profile
@@ -433,6 +436,22 @@ export async function fetchEventBySlug(slug: string): Promise<EventItem> {
   throw new Error('Event not found in seed data');
 }
 
+async function resolveCalendarId(data: any): Promise<string | null> {
+  if (data?.calendarId && UUID_REGEX.test(String(data.calendarId))) {
+    return String(data.calendarId);
+  }
+  if (data?.calendarSlug && typeof data.calendarSlug === 'string' && data.calendarSlug.trim()) {
+    const supabase = getSupabaseClient();
+    const { data: cal } = await supabase
+      .from('helio_calendars')
+      .select('id')
+      .eq('slug', data.calendarSlug.trim())
+      .maybeSingle();
+    return cal?.id ?? null;
+  }
+  return null;
+}
+
 export async function createEvent(data: any): Promise<EventItem> {
   if (!isForceMock()) {
     try {
@@ -446,6 +465,7 @@ export async function createEvent(data: any): Promise<EventItem> {
       }
 
       const profile = await ensureProfileForUser(user);
+      const calendarId = await resolveCalendarId(data);
       const slug = data.slug || `${slugify(data.name || 'event')}-${Date.now().toString(36)}`;
       const categories = Array.isArray(data.category)
         ? data.category
@@ -481,7 +501,7 @@ export async function createEvent(data: any): Promise<EventItem> {
           font: data.font ?? null,
           host_profile_id: profile.id,
           host_user_id: user.id,
-          calendar_id: data.calendarId ?? null,
+          calendar_id: calendarId,
         })
         .select('id, slug')
         .single();
@@ -563,10 +583,14 @@ export async function updateEvent(slugOrId: string, data: any): Promise<EventIte
       if (data.city !== undefined) patch.city = data.city;
       if (data.virtualUrl !== undefined) patch.virtual_url = data.virtualUrl;
       if (data.requireApproval !== undefined) patch.require_approval = Boolean(data.requireApproval);
-      if (data.maxCapacity !== undefined) patch.max_capacity = data.maxCapacity;
+      if ('maxCapacity' in data) patch.max_capacity = data.maxCapacity ?? null;
       if (data.tintColor !== undefined) patch.tint_color = data.tintColor;
+      if (data.font !== undefined) patch.font = data.font;
       if (data.category !== undefined) {
         patch.categories = Array.isArray(data.category) ? data.category : [data.category];
+      }
+      if ('calendarId' in data || 'calendarSlug' in data) {
+        patch.calendar_id = await resolveCalendarId(data);
       }
 
       const { error } = await supabase.from('helio_events').update(patch).eq(filterCol, slugOrId);
@@ -827,6 +851,91 @@ export async function createCalendar(payload: {
   return newCal;
 }
 
+export async function fetchFollowedCalendarSlugs(): Promise<string[]> {
+  if (isForceMock()) return [];
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const { data, error } = await supabase
+      .from('helio_calendar_follows')
+      .select('calendar:helio_calendars(slug)')
+      .eq('user_id', user.id);
+
+    if (error) throw new Error(error.message);
+    return (data || [])
+      .map((row: any) => row.calendar?.slug)
+      .filter((s: unknown): s is string => typeof s === 'string');
+  } catch (err) {
+    console.warn('[Helio Supabase] Failed to load followed calendars:', err);
+    return [];
+  }
+}
+
+export async function toggleFollowCalendar(
+  calendarIdOrSlug: string
+): Promise<{ following: boolean; subscriberCount: number }> {
+  if (isForceMock()) {
+    return { following: true, subscriberCount: 1 };
+  }
+
+  const supabase = getSupabaseClient();
+  const {
+    data: { user },
+    error: userErr,
+  } = await supabase.auth.getUser();
+
+  if (userErr || !user) {
+    throw new Error('AUTH_REQUIRED');
+  }
+
+  const filterCol = UUID_REGEX.test(calendarIdOrSlug) ? 'id' : 'slug';
+  const { data: cal, error: calErr } = await supabase
+    .from('helio_calendars')
+    .select('id, subscriber_count')
+    .eq(filterCol, calendarIdOrSlug)
+    .single();
+
+  if (calErr || !cal) {
+    throw new Error('Calendar not found');
+  }
+
+  const { data: existing, error: checkErr } = await supabase
+    .from('helio_calendar_follows')
+    .select('id')
+    .eq('calendar_id', cal.id)
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (checkErr) throw new Error(checkErr.message);
+
+  if (existing) {
+    const { error: delErr } = await supabase
+      .from('helio_calendar_follows')
+      .delete()
+      .eq('id', existing.id);
+    if (delErr) throw new Error(delErr.message);
+    return {
+      following: false,
+      subscriberCount: Math.max(0, (cal.subscriber_count ?? 1) - 1),
+    };
+  }
+
+  const { error: insErr } = await supabase.from('helio_calendar_follows').insert({
+    calendar_id: cal.id,
+    user_id: user.id,
+  });
+  if (insErr) throw new Error(insErr.message);
+
+  return {
+    following: true,
+    subscriberCount: (cal.subscriber_count ?? 0) + 1,
+  };
+}
+
 export async function updateCalendar(
   slug: string,
   payload: {
@@ -972,9 +1081,16 @@ export async function updateRegistrationStatus(id: string, status: string): Prom
   if (!isForceMock()) {
     try {
       const supabase = getSupabaseClient();
+      const patch: Record<string, any> = { status };
+      if (status === 'CHECKED_IN') {
+        patch.checked_in_at = new Date().toISOString();
+      } else {
+        patch.checked_in_at = null;
+      }
+
       const { data, error } = await supabase
         .from('helio_registrations')
-        .update({ status })
+        .update(patch)
         .eq('id', id)
         .select(`*, ticket:helio_tickets(*), profile:helio_profiles!profile_id(*), event:helio_events(${EVENT_SELECT})`)
         .single();
@@ -1016,6 +1132,7 @@ async function buildUserProfile(profileRow: any, authUserId?: string | null): Pr
     .eq('owner_profile_id', profileRow.id);
 
   let registrationRows: any[] = [];
+  let followedCalendars: Calendar[] = [];
   if (authUserId) {
     const { data: regs } = await supabase
       .from('helio_registrations')
@@ -1023,6 +1140,17 @@ async function buildUserProfile(profileRow: any, authUserId?: string | null): Pr
       .eq('user_id', authUserId)
       .order('created_at', { ascending: false });
     registrationRows = regs || [];
+
+    const { data: followRows } = await supabase
+      .from('helio_calendar_follows')
+      .select('calendar:helio_calendars(*, owner:helio_profiles!owner_profile_id(*))')
+      .eq('user_id', authUserId)
+      .order('created_at', { ascending: false });
+
+    followedCalendars = (followRows || [])
+      .map((row: any) => row.calendar)
+      .filter(Boolean)
+      .map(mapCalendarRow);
   }
 
   const events = (eventRows || []).map(mapEventRow);
@@ -1035,6 +1163,7 @@ async function buildUserProfile(profileRow: any, authUserId?: string | null): Pr
     updatedAt: profileRow.updated_at,
     events,
     calendars,
+    followedCalendars,
     registrations,
     _count: {
       events: events.length,

@@ -2,7 +2,9 @@
 
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { toast } from '@/components/ui/sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAuth } from '@/context/AuthContext';
 import {
   Calendar,
   CategoryItem,
@@ -12,6 +14,8 @@ import {
   fetchCategories,
   fetchCities,
   fetchEvents,
+  fetchFollowedCalendarSlugs,
+  toggleFollowCalendar,
 } from '@/lib/api';
 import {
   ArrowRight,
@@ -82,15 +86,40 @@ function detectDefaultCity(): string {
 }
 
 export default function DiscoverPage() {
+  const { user, openAuthModal, refreshUser } = useAuth();
   const [following, setFollowing] = useState<Record<string, boolean>>({});
+  const [followLoading, setFollowLoading] = useState<Record<string, boolean>>({});
   const [selectedCity, setSelectedCity] = useState<string>('Jakarta');
   const [popularEvents, setPopularEvents] = useState<EventItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [cities, setCities] = useState<CityItem[]>([]);
 
-  const toggleFollow = (slug: string) => {
-    setFollowing((prev) => ({ ...prev, [slug]: !prev[slug] }));
+  const toggleFollow = async (slug: string) => {
+    if (!user) {
+      openAuthModal();
+      return;
+    }
+    if (followLoading[slug]) return;
+
+    setFollowLoading((prev) => ({ ...prev, [slug]: true }));
+    try {
+      const res = await toggleFollowCalendar(slug);
+      setFollowing((prev) => ({ ...prev, [slug]: res.following }));
+      setCalendars((prev) =>
+        prev.map((c) => (c.slug === slug ? { ...c, subscriberCount: res.subscriberCount } : c))
+      );
+      await refreshUser();
+      toast.success(res.following ? 'Calendar followed!' : 'Unfollowed calendar');
+    } catch (err: any) {
+      if (err?.message === 'AUTH_REQUIRED') {
+        openAuthModal();
+      } else {
+        toast.error(err?.message || 'Gagal memperbarui status follow');
+      }
+    } finally {
+      setFollowLoading((prev) => ({ ...prev, [slug]: false }));
+    }
   };
 
   // 1. Load categories, calendars, and cities directly from database
@@ -99,6 +128,20 @@ export default function DiscoverPage() {
     fetchCalendars().then(setCalendars).catch(console.error);
     fetchCities().then(setCities).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setFollowing({});
+      return;
+    }
+    fetchFollowedCalendarSlugs()
+      .then((slugs) => {
+        const map: Record<string, boolean> = {};
+        for (const s of slugs) map[s] = true;
+        setFollowing(map);
+      })
+      .catch(console.error);
+  }, [user]);
 
   const placesByContinent = useMemo(() => {
     const map: Record<string, CityItem[]> = {};
@@ -319,6 +362,7 @@ export default function DiscoverPage() {
                 <Button
                   size="sm"
                   variant={following[cal.slug] ? 'outline' : 'default'}
+                  disabled={Boolean(followLoading[cal.slug])}
                   onClick={() => toggleFollow(cal.slug)}
                   className={`text-xs font-semibold gap-1.5 ${following[cal.slug]
                     ? 'border-blue-500/40 text-blue-300 bg-blue-500/10 hover:bg-blue-500/20'

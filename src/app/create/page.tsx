@@ -755,6 +755,7 @@ function CreateEventForm() {
 
         toast.success('Event updated successfully!');
         router.push(`/${updatedEvent.slug}`);
+        router.refresh();
       } else {
         // CREATE NEW EVENT
         const newEvent = await createEvent({

@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/sonner';
 import { useAuth } from '@/context/AuthContext';
-import { Registration, updateProfile } from '@/lib/api';
+import { Registration, toggleFollowCalendar, updateProfile } from '@/lib/api';
 import { formatEventTime } from '@/lib/utils';
 import {
   Calendar as CalIcon,
@@ -172,6 +172,7 @@ function ProfileContent() {
   const registrations = user.registrations || [];
   const hostingEvents = user.events || [];
   const calendars = user.calendars || [];
+  const followedCalendars = user.followedCalendars || [];
 
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-10 pb-24 space-y-8">
@@ -230,7 +231,7 @@ function ProfileContent() {
             </span>
           </div>
 
-          {/* Stats: Hosted / Attended */}
+          {/* Stats: Hosted / Attended / Following */}
           <div className="flex items-center gap-4 pt-1 text-xs sm:text-sm">
             <div>
               <span className="font-bold text-white text-sm sm:text-base mr-1">
@@ -244,6 +245,16 @@ function ProfileContent() {
               </span>
               <span className="text-white/50">Attended</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('calendars')}
+              className="hover:opacity-80 transition-opacity text-left"
+            >
+              <span className="font-bold text-white text-sm sm:text-base mr-1">
+                {followedCalendars.length}
+              </span>
+              <span className="text-white/50">Following</span>
+            </button>
           </div>
 
           {/* Social Icons Row */}
@@ -349,7 +360,7 @@ function ProfileContent() {
           <Sparkles className="w-4 h-4" />
           <span>Calendars</span>
           <span className="text-xs px-2 py-0.5 rounded-full bg-white/[0.06] text-white/70">
-            {calendars.length}
+            {calendars.length + followedCalendars.length}
           </span>
         </button>
       </div>
@@ -563,51 +574,109 @@ function ProfileContent() {
 
       {/* ================= TAB 3: CALENDARS ================= */}
       {activeTab === 'calendars' && (
-        <div className="space-y-4">
-          {calendars.length === 0 ? (
-            <div className="text-center py-20 border border-dashed border-white/[0.1] rounded-2xl p-8 space-y-4">
-              <Sparkles className="w-10 h-10 text-white/20 mx-auto" />
-              <div>
-                <h3 className="text-base font-semibold text-white">No Community Calendars</h3>
-                <p className="text-xs text-white/50 mt-1 max-w-sm mx-auto">
-                  You are not currently running a community calendar. Explore calendars created by other builders.
-                </p>
-              </div>
-              <Link
-                href="/calendar/deepmind"
-                className="inline-flex items-center gap-2 luma-btn luma-btn-primary px-4 py-2 text-xs font-semibold"
-              >
-                View Google DeepMind Calendar
-              </Link>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {calendars.map((cal) => (
-                <div key={cal.id} className="luma-card p-5 space-y-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/10 ring-1 ring-white/20">
-                      {cal.avatarUrl && (
-                        <img src={cal.avatarUrl} alt={cal.name} className="w-full h-full object-cover" />
-                      )}
+        <div className="space-y-8">
+          {followedCalendars.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">
+                Following ({followedCalendars.length})
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {followedCalendars.map((cal) => (
+                  <div key={cal.id} className="luma-card p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/10 ring-1 ring-white/20 flex-shrink-0">
+                          {cal.avatarUrl && (
+                            <img src={cal.avatarUrl} alt={cal.name} className="w-full h-full object-cover" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-white truncate">{cal.name}</h4>
+                          <p className="text-xs text-white/40">{cal.subscriberCount?.toLocaleString()} followers</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await toggleFollowCalendar(cal.slug);
+                            await refreshUser();
+                            toast.success(`Unfollowed ${cal.name}`);
+                          } catch (err: any) {
+                            toast.error(err?.message || 'Failed to unfollow');
+                          }
+                        }}
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-full border border-blue-500/40 text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 transition-colors flex-shrink-0"
+                      >
+                        Following
+                      </button>
                     </div>
-                    <div>
-                      <h4 className="text-sm font-bold text-white">{cal.name}</h4>
-                      <p className="text-xs text-white/40">{cal.subscriberCount?.toLocaleString()} followers</p>
-                    </div>
+                    {cal.description && (
+                      <p className="text-xs text-white/60 line-clamp-2">{cal.description}</p>
+                    )}
+                    <Link
+                      href={`/calendar/${cal.slug}`}
+                      className="inline-block text-xs font-semibold text-blue-400 hover:text-blue-300"
+                    >
+                      View Calendar →
+                    </Link>
                   </div>
-                  {cal.description && (
-                    <p className="text-xs text-white/60 line-clamp-2">{cal.description}</p>
-                  )}
-                  <Link
-                    href={`/calendar/${cal.slug}`}
-                    className="inline-block text-xs font-semibold text-blue-400 hover:text-blue-300"
-                  >
-                    View Calendar →
-                  </Link>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
+
+          <div className="space-y-3">
+            {followedCalendars.length > 0 && calendars.length > 0 && (
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">
+                Your Calendars ({calendars.length})
+              </h3>
+            )}
+            {calendars.length === 0 && followedCalendars.length === 0 ? (
+              <div className="text-center py-20 border border-dashed border-white/[0.1] rounded-2xl p-8 space-y-4">
+                <Sparkles className="w-10 h-10 text-white/20 mx-auto" />
+                <div>
+                  <h3 className="text-base font-semibold text-white">No Community Calendars</h3>
+                  <p className="text-xs text-white/50 mt-1 max-w-sm mx-auto">
+                    You haven’t followed or created any community calendars yet. Explore calendars on Discover!
+                  </p>
+                </div>
+                <Link
+                  href="/discover"
+                  className="inline-flex items-center gap-2 luma-btn luma-btn-primary px-4 py-2 text-xs font-semibold"
+                >
+                  Discover Calendars
+                </Link>
+              </div>
+            ) : calendars.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {calendars.map((cal) => (
+                  <div key={cal.id} className="luma-card p-5 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/10 ring-1 ring-white/20">
+                        {cal.avatarUrl && (
+                          <img src={cal.avatarUrl} alt={cal.name} className="w-full h-full object-cover" />
+                        )}
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-white">{cal.name}</h4>
+                        <p className="text-xs text-white/40">{cal.subscriberCount?.toLocaleString()} followers</p>
+                      </div>
+                    </div>
+                    {cal.description && (
+                      <p className="text-xs text-white/60 line-clamp-2">{cal.description}</p>
+                    )}
+                    <Link
+                      href={`/calendar/${cal.slug}`}
+                      className="inline-block text-xs font-semibold text-blue-400 hover:text-blue-300"
+                    >
+                      View Calendar →
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </div>
       )}
 

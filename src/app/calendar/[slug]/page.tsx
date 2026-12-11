@@ -2,7 +2,14 @@
 
 import TimelineSection from '@/components/TimelineSection';
 import { useAuth } from '@/context/AuthContext';
-import { Calendar, EventItem, fetchCalendarBySlug, updateCalendar } from '@/lib/api';
+import {
+  Calendar,
+  EventItem,
+  fetchCalendarBySlug,
+  fetchFollowedCalendarSlugs,
+  toggleFollowCalendar,
+  updateCalendar,
+} from '@/lib/api';
 import {
   Calendar as CalIcon,
   Camera,
@@ -35,13 +42,14 @@ export default function CalendarPage() {
   const params = useParams();
   const router = useRouter();
   const slug = params?.slug as string;
-  const { user } = useAuth();
+  const { user, openAuthModal, refreshUser } = useAuth();
 
   const [calendar, setCalendar] = useState<
     (Calendar & { events: EventItem[]; owner: any }) | null
   >(null);
   const [loading, setLoading] = useState(true);
   const [following, setFollowing] = useState(false);
+  const [followLoading, setFollowLoading] = useState(false);
   const [timeframe, setTimeframe] = useState<'upcoming' | 'past'>('upcoming');
 
   // Edit Calendar Modal States
@@ -70,6 +78,16 @@ export default function CalendarPage() {
         setLoading(false);
       });
   }, [slug]);
+
+  useEffect(() => {
+    if (!user || !slug) {
+      setFollowing(false);
+      return;
+    }
+    fetchFollowedCalendarSlugs()
+      .then((slugs) => setFollowing(slugs.includes(slug)))
+      .catch(console.error);
+  }, [user, slug]);
 
   // Check if current logged-in user is the calendar owner
   const isOwner =
@@ -299,8 +317,30 @@ export default function CalendarPage() {
 
             <button
               type="button"
-              onClick={() => setFollowing(!following)}
-              className={`luma-btn px-6 py-2.5 text-sm font-semibold flex items-center gap-2 ${
+              disabled={followLoading}
+              onClick={async () => {
+                if (!user) {
+                  openAuthModal();
+                  return;
+                }
+                setFollowLoading(true);
+                try {
+                  const res = await toggleFollowCalendar(calendar.slug);
+                  setFollowing(res.following);
+                  setCalendar((prev) =>
+                    prev ? { ...prev, subscriberCount: res.subscriberCount } : prev
+                  );
+                  await refreshUser();
+                  toast.success(
+                    res.following ? 'Subscribed to calendar!' : 'Unsubscribed from calendar'
+                  );
+                } catch (err: any) {
+                  toast.error(err?.message || 'Failed to update subscription');
+                } finally {
+                  setFollowLoading(false);
+                }
+              }}
+              className={`luma-btn px-6 py-2.5 text-sm font-semibold flex items-center gap-2 disabled:opacity-60 ${
                 following
                   ? 'bg-blue-600/30 text-blue-300 border border-blue-500/40'
                   : 'luma-btn-primary'
