@@ -806,6 +806,108 @@ export async function updateEvent(slugOrId: string, data: any): Promise<EventIte
   throw new Error('Event not found');
 }
 
+export async function fetchEventRegistrationCount(slugOrId: string): Promise<number> {
+  if (!isForceMock()) {
+    try {
+      const supabase = getSupabaseClient();
+      let resolvedEventId = slugOrId;
+      if (!UUID_REGEX.test(slugOrId)) {
+        const { data: eventRow, error: lookupErr } = await supabase
+          .from('helio_events')
+          .select('id')
+          .eq('slug', slugOrId)
+          .maybeSingle();
+        if (lookupErr) throw new Error(lookupErr.message);
+        if (!eventRow) throw new Error('Event not found');
+        resolvedEventId = eventRow.id;
+      }
+
+      const { count, error } = await supabase
+        .from('helio_registrations')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', resolvedEventId);
+
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    } catch (err) {
+      if (!shouldFallbackToMock()) throw err;
+    }
+  }
+
+  const mock = findMockEventBySlug(slugOrId);
+  return Math.max(mock?._count?.registrations ?? 0, mock?.registrations?.length ?? 0);
+}
+
+export async function deleteEvent(slugOrId: string): Promise<void> {
+  if (!isForceMock()) {
+    try {
+      const supabase = getSupabaseClient();
+      const {
+        data: { user },
+        error: userErr,
+      } = await supabase.auth.getUser();
+      if (userErr || !user) {
+        throw new Error('Please sign in to delete this event.');
+      }
+
+      const filterCol = UUID_REGEX.test(slugOrId) ? 'id' : 'slug';
+      const { data: eventRow, error: fetchErr } = await supabase
+        .from('helio_events')
+        .select('id, slug, host_user_id')
+        .eq(filterCol, slugOrId)
+        .maybeSingle();
+
+      if (fetchErr) throw new Error(fetchErr.message);
+      if (!eventRow) throw new Error('Event not found');
+
+      if (eventRow.host_user_id && eventRow.host_user_id !== user.id) {
+        throw new Error('Only the event host can delete this event.');
+      }
+
+      const { count, error: countErr } = await supabase
+        .from('helio_registrations')
+        .select('id', { count: 'exact', head: true })
+        .eq('event_id', eventRow.id);
+
+      if (countErr) throw new Error(countErr.message);
+
+      if ((count ?? 0) > 0) {
+        throw new Error('Cannot delete an event that already has registrations.');
+      }
+
+      const { error: deleteErr } = await supabase
+        .from('helio_events')
+        .delete()
+        .eq('id', eventRow.id);
+
+      if (deleteErr) throw new Error(deleteErr.message);
+
+      invalidateCacheByPrefix(
+        'events:',
+        'event:',
+        'calendar:',
+        'categories',
+        'cities',
+        'me',
+        'user:',
+        'guests:'
+      );
+      return;
+    } catch (err) {
+      if (!shouldFallbackToMock()) throw err;
+    }
+  }
+
+  const idx = MOCK_EVENTS.findIndex((e) => e.slug === slugOrId || e.id === slugOrId);
+  if (idx === -1) throw new Error('Event not found');
+  const existing = MOCK_EVENTS[idx];
+  const regCount = Math.max(existing._count?.registrations ?? 0, existing.registrations?.length ?? 0);
+  if (regCount > 0) {
+    throw new Error('Cannot delete an event that already has registrations.');
+  }
+  MOCK_EVENTS.splice(idx, 1);
+}
+
 async function notifyTicketEmail(
   registration: Registration,
   isStatusUpdate = false

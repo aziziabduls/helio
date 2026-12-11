@@ -1,6 +1,14 @@
 'use client';
 
 import { EventDetailSkeleton } from '@/components/PageSkeletons';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import MultipleSelector from '@/components/ui/multi-select';
 import {
   Select,
@@ -17,11 +25,14 @@ import {
   Calendar,
   createCalendar,
   createEvent,
+  deleteEvent,
   fetchCalendars,
   fetchCategories,
   fetchEventBySlug,
+  fetchEventRegistrationCount,
   updateEvent
 } from '@/lib/api';
+import { extractDominantColorFromImage } from '@/lib/colorExtractor';
 import {
   ArrowLeft,
   Calendar as CalIcon,
@@ -36,7 +47,6 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import { extractDominantColorFromImage } from '@/lib/colorExtractor';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -324,12 +334,27 @@ function CreateEventForm() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingEdit, setIsLoadingEdit] = useState(false);
+  const [registrationCount, setRegistrationCount] = useState(0);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const titleTextareaRef = useRef<HTMLTextAreaElement>(null);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
   const calendarAvatarInputRef = useRef<HTMLInputElement>(null);
   const calendarCoverInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const el = titleTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const computed = window.getComputedStyle(el);
+    const lineHeight = parseFloat(computed.lineHeight) || 40;
+    const paddingBottom = parseFloat(computed.paddingBottom) || 0;
+    const maxHeight = lineHeight * 3 + paddingBottom;
+    el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
+  }, [name]);
 
   // Sync user profile avatar if not in edit mode
   useEffect(() => {
@@ -344,7 +369,7 @@ function CreateEventForm() {
 
     setIsLoadingEdit(true);
     fetchEventBySlug(editSlug)
-      .then((evt) => {
+      .then(async (evt) => {
         // Check if event is ongoing
         const now = new Date();
         const start = new Date(evt.startAt);
@@ -356,6 +381,11 @@ function CreateEventForm() {
           router.push(`/${evt.slug}`);
           return;
         }
+
+        const liveRegCount = await fetchEventRegistrationCount(evt.id).catch(
+          () => evt._count?.registrations ?? 0
+        );
+        setRegistrationCount(liveRegCount);
 
         setName(evt.name);
         setDescription(evt.description || '');
@@ -797,6 +827,30 @@ function CreateEventForm() {
     }
   };
 
+  const handleDeleteEvent = async () => {
+    if (!isEditMode || !editSlug) return;
+    if (registrationCount > 0) {
+      toast.error('Cannot delete an event that already has registrations.');
+      setIsDeleteDialogOpen(false);
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      await deleteEvent(editSlug);
+      setIsDeleteDialogOpen(false);
+      toast.success('Event deleted successfully');
+      router.push('/events');
+    } catch (err: any) {
+      console.error('Failed to delete event:', err);
+      const msg = err?.message || 'Failed to delete event';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const selectedCalendar = calendars.find((c) => c.slug === calendarSlug);
 
   if (isLoadingEdit) {
@@ -834,10 +888,26 @@ function CreateEventForm() {
 
               {/* Mobile-only Action button */}
               <div className="sm:hidden flex items-center gap-2">
+                {isEditMode && (
+                  <button
+                    type="button"
+                    onClick={() => setIsDeleteDialogOpen(true)}
+                    disabled={isSubmitting || isDeleting || registrationCount > 0}
+                    title={
+                      registrationCount > 0
+                        ? `Cannot delete: ${registrationCount} ${registrationCount === 1 ? 'person has' : 'people have'} already registered`
+                        : 'Delete event'
+                    }
+                    className="p-1.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                    aria-label="Delete event"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isDeleting}
                   className="px-3.5 py-1.5 rounded-full bg-white text-black font-bold text-xs hover:bg-white/90 active:scale-95 transition-all shadow-lg flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {isSubmitting ? (
@@ -894,11 +964,10 @@ function CreateEventForm() {
                           });
                         }
                       }}
-                      className={`w-full flex items-center justify-between p-2 rounded-xl text-xs transition-all ${
-                        isAutoColor
-                          ? 'bg-blue-600/20 border border-blue-500/40 text-blue-200 font-medium'
-                          : 'bg-white/5 hover:bg-white/10 border border-white/10 text-white/80'
-                      }`}
+                      className={`w-full flex items-center justify-between p-2 rounded-xl text-xs transition-all ${isAutoColor
+                        ? 'bg-blue-600/20 border border-blue-500/40 text-blue-200 font-medium'
+                        : 'bg-white/5 hover:bg-white/10 border border-white/10 text-white/80'
+                        }`}
                     >
                       <div className="flex items-center gap-2">
                         <Sparkles className="w-3.5 h-3.5 text-blue-400" />
@@ -976,10 +1045,26 @@ function CreateEventForm() {
 
               {/* Desktop Action button */}
               <div className="hidden sm:flex items-center gap-2">
+                {isEditMode && (
+                  <button
+                    type="button"
+                    onClick={() => setIsDeleteDialogOpen(true)}
+                    disabled={isSubmitting || isDeleting || registrationCount > 0}
+                    title={
+                      registrationCount > 0
+                        ? `Cannot delete: ${registrationCount} ${registrationCount === 1 ? 'person has' : 'people have'} already registered`
+                        : 'Delete event'
+                    }
+                    className="px-3 py-1.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 font-semibold text-xs sm:text-sm hover:bg-red-500/25 active:scale-95 transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isDeleting}
                   className="px-3 sm:px-4 py-1.5 rounded-full bg-white text-black font-bold text-xs sm:text-sm hover:bg-white/90 active:scale-95 transition-all shadow-lg flex items-center gap-2 disabled:opacity-50"
                 >
                   {isSubmitting ? (
@@ -1189,12 +1274,16 @@ function CreateEventForm() {
           <div className="md:col-span-7 space-y-6">
             {/* Event Title Input */}
             <div className="space-y-1">
-              <input
-                type="text"
+              <textarea
+                ref={titleTextareaRef}
+                rows={1}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setName(e.target.value.replace(/[\r\n]+/g, ' '))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault();
+                }}
                 placeholder="Name Your Event..."
-                className="w-full text-2xl sm:text-4xl font-extrabold text-white placeholder-white/30 bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none tracking-tight pb-1 transition-all"
+                className="w-full text-2xl sm:text-4xl font-extrabold text-white placeholder-white/30 bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none tracking-tight leading-tight pb-1 transition-all resize-none overflow-y-auto"
                 autoFocus={!isEditMode}
               />
               <p className="text-[11px] text-white/40">
@@ -2205,6 +2294,45 @@ function CreateEventForm() {
         accept="image/*"
         className="hidden"
       />
+
+      {/* Delete Event Confirmation Dialog */}
+      <Dialog open={isDeleteDialogOpen} onOpenChange={(open) => !isDeleting && setIsDeleteDialogOpen(open)}>
+        <DialogContent className="sm:max-w-sm rounded-2xl border-white/[0.08] bg-[#11141c] text-[#eef0f5] p-6 shadow-2xl">
+          <div className="space-y-4">
+            <DialogHeader className="space-y-1.5 text-left">
+              <DialogTitle className="text-base font-medium text-[#eef0f5]">
+                Delete event
+              </DialogTitle>
+              <DialogDescription className="text-xs text-[#a3a9b8] leading-relaxed">
+                Delete {name || 'this event'}? This action cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isDeleting}
+                onClick={() => setIsDeleteDialogOpen(false)}
+                className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5]"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isDeleting || registrationCount > 0}
+                onClick={handleDeleteEvent}
+                className="h-9 rounded-lg bg-[#e5484d] text-white hover:bg-[#e5484d]/90 gap-1.5 shadow-none"
+              >
+                <Trash2 className="w-4 h-4 stroke-[1.5]" />
+                <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
