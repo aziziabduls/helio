@@ -9,9 +9,12 @@ import {
   Check,
   Download,
   ExternalLink,
+  Eye,
   MapPin,
+  MoreHorizontal,
   Pencil,
   Search,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -26,6 +29,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/sonner';
 import {
@@ -40,6 +50,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   EventItem,
   Registration,
+  deleteRegistration,
   fetchEventBySlug,
   fetchGuests,
   updateRegistrationStatus,
@@ -106,6 +117,8 @@ export default function ManageEventPage() {
   const [workspaceTab, setWorkspaceTab] = useState<'guests' | 'tickets'>('guests');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedGuest, setSelectedGuest] = useState<Registration | null>(null);
+  const [guestToRemove, setGuestToRemove] = useState<Registration | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -142,6 +155,26 @@ export default function ManageEventPage() {
       toast.error(message);
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleRemoveGuest = async () => {
+    if (!guestToRemove) return;
+    setIsRemoving(true);
+    try {
+      await deleteRegistration(guestToRemove.id);
+      if (selectedGuest?.id === guestToRemove.id) {
+        setSelectedGuest(null);
+      }
+      const removedName = guestToRemove.name;
+      setGuestToRemove(null);
+      await loadData();
+      toast.success(`Removed ${removedName} from attendee list`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to remove attendee';
+      toast.error(message);
+    } finally {
+      setIsRemoving(false);
     }
   };
 
@@ -586,63 +619,81 @@ export default function ManageEventPage() {
                           className="py-3.5 px-5 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center justify-end gap-2">
-                            {guest.status === 'PENDING' && (
-                              <>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={isBusy}
-                                  onClick={() => handleStatusChange(guest.id, 'APPROVED')}
-                                  className="h-8 rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90 px-3 text-xs font-medium shadow-none transition-colors duration-150 active:scale-[0.98]"
-                                >
-                                  Approve
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={isBusy}
-                                  onClick={() => handleStatusChange(guest.id, 'REJECTED')}
-                                  className="h-8 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:text-[#e5484d] hover:border-[#e5484d]/30 px-2.5 text-xs font-medium transition-colors duration-150 active:scale-[0.98]"
-                                >
-                                  Decline
-                                </Button>
-                              </>
-                            )}
-
-                            {guest.status === 'APPROVED' && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
                               <Button
                                 type="button"
-                                size="sm"
-                                disabled={isBusy}
-                                onClick={() => handleStatusChange(guest.id, 'CHECKED_IN')}
-                                className="h-8 rounded-lg bg-[#3b82f6] text-white hover:bg-[#3b82f6]/90 px-3 text-xs font-medium shadow-none transition-colors duration-150 active:scale-[0.98]"
-                              >
-                                Check in
-                              </Button>
-                            )}
-
-                            {guest.status === 'CHECKED_IN' && (
-                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#60a5fa]">
-                                <Check className="w-4 h-4 stroke-[1.5]" />
-                                <span>Checked in</span>
-                              </span>
-                            )}
-
-                            {guest.status === 'REJECTED' && (
-                              <Button
-                                type="button"
-                                size="sm"
                                 variant="outline"
+                                size="icon-sm"
                                 disabled={isBusy}
-                                onClick={() => handleStatusChange(guest.id, 'APPROVED')}
-                                className="h-8 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:text-[#eef0f5] px-2.5 text-xs font-medium transition-colors duration-150"
+                                aria-label={`Actions for ${guest.name}`}
+                                className="h-8 w-8 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:text-[#eef0f5] hover:bg-[#222734] transition-colors duration-150"
                               >
-                                Re-approve
+                                <MoreHorizontal className="w-4 h-4 stroke-[1.5]" />
                               </Button>
-                            )}
-                          </div>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="w-44 rounded-xl border-white/[0.08] bg-[#11141c] p-1 text-[#eef0f5] shadow-xl"
+                            >
+                              <DropdownMenuItem
+                                onClick={() => setSelectedGuest(guest)}
+                                className="rounded-lg px-2.5 py-2 text-xs text-[#eef0f5] focus:bg-[#1a1e28] focus:text-[#eef0f5] cursor-pointer gap-2"
+                              >
+                                <Eye className="w-4 h-4 stroke-[1.5] text-[#7a8296]" />
+                                <span>View details</span>
+                              </DropdownMenuItem>
+
+                              {guest.status === 'PENDING' && (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => handleStatusChange(guest.id, 'APPROVED')}
+                                    className="rounded-lg px-2.5 py-2 text-xs text-[#4cc38a] focus:bg-[#1a1e28] focus:text-[#4cc38a] cursor-pointer gap-2"
+                                  >
+                                    <Check className="w-4 h-4 stroke-[1.5]" />
+                                    <span>Approve</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => handleStatusChange(guest.id, 'REJECTED')}
+                                    className="rounded-lg px-2.5 py-2 text-xs text-[#a3a9b8] focus:bg-[#1a1e28] focus:text-[#eef0f5] cursor-pointer gap-2"
+                                  >
+                                    <X className="w-4 h-4 stroke-[1.5]" />
+                                    <span>Decline</span>
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+
+                              {guest.status === 'APPROVED' && (
+                                <DropdownMenuItem
+                                  onClick={() => handleStatusChange(guest.id, 'CHECKED_IN')}
+                                  className="rounded-lg px-2.5 py-2 text-xs text-[#60a5fa] focus:bg-[#1a1e28] focus:text-[#60a5fa] cursor-pointer gap-2"
+                                >
+                                  <Check className="w-4 h-4 stroke-[1.5]" />
+                                  <span>Check in</span>
+                                </DropdownMenuItem>
+                              )}
+
+                              {guest.status === 'REJECTED' && (
+                                <DropdownMenuItem
+                                  onClick={() => handleStatusChange(guest.id, 'APPROVED')}
+                                  className="rounded-lg px-2.5 py-2 text-xs text-[#eef0f5] focus:bg-[#1a1e28] focus:text-[#eef0f5] cursor-pointer gap-2"
+                                >
+                                  <Check className="w-4 h-4 stroke-[1.5] text-[#4cc38a]" />
+                                  <span>Re-approve</span>
+                                </DropdownMenuItem>
+                              )}
+
+                              <DropdownMenuSeparator className="my-1 bg-white/[0.08]" />
+
+                              <DropdownMenuItem
+                                onClick={() => setGuestToRemove(guest)}
+                                className="rounded-lg px-2.5 py-2 text-xs text-[#e5484d] focus:bg-[#e5484d]/10 focus:text-[#e5484d] cursor-pointer gap-2"
+                              >
+                                <Trash2 className="w-4 h-4 stroke-[1.5]" />
+                                <span>Remove</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </TableCell>
                       </TableRow>
                     );
@@ -825,6 +876,17 @@ export default function ManageEventPage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    onClick={() => setGuestToRemove(selectedGuest)}
+                    className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#e5484d] hover:bg-[#e5484d]/10 gap-1.5"
+                  >
+                    <Trash2 className="w-4 h-4 stroke-[1.5]" />
+                    <span>Remove</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     asChild
                     className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5]"
                   >
@@ -836,6 +898,47 @@ export default function ManageEventPage() {
                 </div>
               </div>
             </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Remove Attendee Confirmation Dialog */}
+      <Dialog open={!!guestToRemove} onOpenChange={(open) => !open && setGuestToRemove(null)}>
+        <DialogContent className="sm:max-w-sm rounded-2xl border-white/[0.08] bg-[#11141c] text-[#eef0f5] p-6 shadow-2xl">
+          {guestToRemove && (
+            <div className="space-y-4">
+              <DialogHeader className="space-y-1.5 text-left">
+                <DialogTitle className="text-base font-medium text-[#eef0f5]">
+                  Remove attendee
+                </DialogTitle>
+                <DialogDescription className="text-xs text-[#a3a9b8] leading-relaxed">
+                  Remove {guestToRemove.name} ({guestToRemove.email}) from {event.name}? This deletes their registration and pass key.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isRemoving}
+                  onClick={() => setGuestToRemove(null)}
+                  className="h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5]"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isRemoving}
+                  onClick={handleRemoveGuest}
+                  className="h-9 rounded-lg bg-[#e5484d] text-white hover:bg-[#e5484d]/90 gap-1.5 shadow-none"
+                >
+                  <Trash2 className="w-4 h-4 stroke-[1.5]" />
+                  <span>{isRemoving ? 'Removing' : 'Remove'}</span>
+                </Button>
+              </div>
+            </div>
           )}
         </DialogContent>
       </Dialog>

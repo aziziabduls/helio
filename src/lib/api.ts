@@ -1117,6 +1117,23 @@ export async function updateRegistrationStatus(id: string, status: string): Prom
   };
 }
 
+export async function deleteRegistration(id: string): Promise<void> {
+  if (!isForceMock()) {
+    try {
+      const supabase = getSupabaseClient();
+      const { error } = await supabase
+        .from('helio_registrations')
+        .delete()
+        .eq('id', id);
+
+      if (error) throw new Error(error.message);
+      return;
+    } catch (err) {
+      if (!shouldFallbackToMock()) throw err;
+    }
+  }
+}
+
 async function buildUserProfile(profileRow: any, authUserId?: string | null): Promise<UserProfile> {
   const supabase = getSupabaseClient();
 

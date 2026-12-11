@@ -440,12 +440,12 @@ export default function QrCheckInScanner({
                       <TableHead className="h-10 px-4 text-xs font-medium text-[#7a8296]">
                         Guest
                       </TableHead>
-                      <TableHead className="h-10 px-4 text-xs font-medium text-[#7a8296]">
+                      {/* <TableHead className="h-10 px-4 text-xs font-medium text-[#7a8296]">
                         Ticket
                       </TableHead>
                       <TableHead className="h-10 px-4 text-xs font-medium text-[#7a8296]">
                         Pass key
-                      </TableHead>
+                      </TableHead> */}
                       <TableHead className="h-10 px-4 text-right text-xs font-medium text-[#7a8296]">
                         Scanned
                       </TableHead>
@@ -461,14 +461,14 @@ export default function QrCheckInScanner({
                           <div className="text-sm font-medium text-[#eef0f5]">{guest.name}</div>
                           <div className="text-xs text-[#7a8296]">{guest.email}</div>
                         </TableCell>
-                        <TableCell className="py-3 px-4 text-xs text-[#a3a9b8]">
+                        {/* <TableCell className="py-3 px-4 text-xs text-[#a3a9b8]">
                           {guest.ticket?.name || 'General Admission'}
                         </TableCell>
                         <TableCell className="py-3 px-4">
                           <code className="inline-block rounded-md border border-white/[0.08] bg-[#1a1e28] px-2 py-0.5 font-mono text-[11px] text-[#a3a9b8]">
                             {guest.ticketKey}
                           </code>
-                        </TableCell>
+                        </TableCell> */}
                         <TableCell className="py-3 px-4 text-right">
                           <Badge
                             variant="outline"

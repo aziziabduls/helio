@@ -90,9 +90,9 @@ function buildEmailCopy(payload: TicketEmailPayload): {
 
   if (payload.status === 'CHECKED_IN') {
     return {
-      subject: `Checked In: ${payload.eventName}`,
-      heading: 'You Are Checked In',
-      intro: 'Your pass has been verified at check-in. Enjoy the event!',
+      subject: `Checked in: ${payload.eventName}`,
+      heading: 'You are checked in',
+      intro: 'Your pass has been verified at check-in. Enjoy the event.',
       badgeText: 'CHECKED IN',
       badgeBg: '#065F46',
     };
@@ -100,11 +100,11 @@ function buildEmailCopy(payload: TicketEmailPayload): {
 
   return {
     subject: payload.isStatusUpdate
-      ? `You're Approved! Ticket for ${payload.eventName}`
-      : `Your Ticket: ${payload.eventName}`,
-    heading: payload.isStatusUpdate ? 'Registration Approved' : 'You Are Going!',
+      ? `Registration approved: ${payload.eventName}`
+      : `Your ticket for ${payload.eventName}`,
+    heading: payload.isStatusUpdate ? 'Registration approved' : 'Registration confirmed',
     intro:
-      'Your spot is confirmed. Keep this email handy — your ticket key is included below for check-in.',
+      'Your spot is confirmed. Keep this email handy — your QR pass and ticket key are included below for check-in.',
     badgeText: 'CONFIRMED PASS',
     badgeBg: '#1D4ED8',
   };
@@ -141,7 +141,14 @@ export async function sendTicketEmail(payload: TicketEmailPayload) {
       })
     : null;
 
-  const html = `
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(copy.subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#0B0E14;">
   <div style="margin:0;padding:32px 16px;background-color:#0B0E14;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#F8FAFC;">
     <div style="max-width:560px;margin:0 auto;background-color:#121722;border:1px solid #232B3A;border-radius:16px;overflow:hidden;">
       <div style="padding:24px 28px;border-bottom:1px solid #232B3A;">
@@ -196,11 +203,12 @@ export async function sendTicketEmail(payload: TicketEmailPayload) {
       </div>
 
       <div style="padding:16px 28px;border-top:1px solid #232B3A;font-size:12px;color:#64748B;">
-        Sent by Helio Events Support (${escapeHtml(sender)}).
+        Sent by Helio Events (${escapeHtml(sender)}). Reply to this email if you have questions about your registration.
       </div>
     </div>
   </div>
-  `;
+</body>
+</html>`;
 
   const text = [
     `HELIO EVENTS — ${copy.heading}`,
@@ -223,6 +231,7 @@ export async function sendTicketEmail(payload: TicketEmailPayload) {
 
   const info = await transporter.sendMail({
     from: `"Helio Events" <${sender}>`,
+    replyTo: sender,
     to: payload.to,
     subject: copy.subject,
     text,
