@@ -1,7 +1,8 @@
 'use client';
 
+import { ProfilePageSkeleton } from '@/components/PageSkeletons';
 import { useAuth } from '@/context/AuthContext';
-import { EventItem, UserProfile, fetchUserByUsername } from '@/lib/api';
+import { EventItem, UserProfile, fetchUserByUsername, getCachedUserByUsername } from '@/lib/api';
 import {
   Calendar as CalendarIcon,
   Globe,
@@ -60,12 +61,22 @@ export default function UserPublicProfilePage() {
   const username = params?.username as string;
 
   const { user: currentUser } = useAuth();
-  const [profileUser, setProfileUser] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [profileUser, setProfileUser] = useState<UserProfile | null>(() =>
+    username ? getCachedUserByUsername(username) : null
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => !(username && getCachedUserByUsername(username))
+  );
 
   useEffect(() => {
     if (!username) return;
-    setLoading(true);
+    const cached = getCachedUserByUsername(username);
+    if (cached) {
+      setProfileUser(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
 
     fetchUserByUsername(username)
       .then((data) => {
@@ -80,12 +91,7 @@ export default function UserPublicProfilePage() {
   }, [username]);
 
   if (loading) {
-    return (
-      <div className="py-32 text-center space-y-4">
-        <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="text-sm text-white/50">Loading profile...</p>
-      </div>
-    );
+    return <ProfilePageSkeleton />;
   }
 
   if (!profileUser) {

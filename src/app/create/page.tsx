@@ -1,5 +1,6 @@
 'use client';
 
+import { EventDetailSkeleton } from '@/components/PageSkeletons';
 import MultipleSelector from '@/components/ui/multi-select';
 import {
   Select,
@@ -800,9 +801,8 @@ function CreateEventForm() {
 
   if (isLoadingEdit) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#0e1626] flex items-center justify-center text-slate-800 dark:text-white space-y-3 flex-col">
-        <div className="w-8 h-8 border-2 border-slate-300 border-t-slate-900 dark:border-white/20 dark:border-t-white rounded-full animate-spin" />
-        <p className="text-xs text-slate-500 dark:text-white/50">Loading event details...</p>
+      <div className="min-h-screen bg-[#0e1626] text-white">
+        <EventDetailSkeleton />
       </div>
     );
   }
@@ -2213,9 +2213,8 @@ export default function CreateEventPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#0e1626] flex items-center justify-center text-white space-y-3 flex-col">
-          <div className="w-8 h-8 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-          <p className="text-xs text-white/50">Loading editor...</p>
+        <div className="min-h-screen bg-[#0e1626] text-white">
+          <EventDetailSkeleton />
         </div>
       }
     >

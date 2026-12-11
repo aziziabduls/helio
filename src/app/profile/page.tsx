@@ -1,14 +1,30 @@
 'use client';
 
+import { ProfilePageSkeleton } from '@/components/PageSkeletons';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/sonner';
 import { useAuth } from '@/context/AuthContext';
-import { Registration, toggleFollowCalendar, updateProfile } from '@/lib/api';
+import {
+  prefetchCalendarBySlug,
+  prefetchEventBySlug,
+  prefetchGuests,
+  Registration,
+  toggleFollowCalendar,
+  updateProfile,
+} from '@/lib/api';
 import { formatEventTime } from '@/lib/utils';
 import {
   Calendar as CalIcon,
@@ -17,11 +33,14 @@ import {
   Globe,
   Instagram,
   Linkedin,
+  Lock,
   LogOut,
+  MoreHorizontal,
   Plus,
   QrCode,
   Sparkles,
   Ticket as TicketIcon,
+  Trash2,
   Twitter,
   Upload,
   Youtube
@@ -42,15 +61,35 @@ function ProfileContent() {
     }
   }, [usernameParam, router]);
 
-  const { user, token, isLoading, logout, refreshUser, openAuthModal } = useAuth();
+  const {
+    user,
+    token,
+    isLoading,
+    logout,
+    refreshUser,
+    openAuthModal,
+    changePassword,
+    deleteAccount,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'tickets' | 'hosting' | 'calendars'>('tickets');
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isPasswordOpen, setIsPasswordOpen] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<Registration | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   // Edit form state
   const [editName, setEditName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
   const [editBio, setEditBio] = useState('');
   const [editAvatar, setEditAvatar] = useState('');
   const [editWebsite, setEditWebsite] = useState('');
@@ -96,6 +135,7 @@ function ProfileContent() {
   useEffect(() => {
     if (user) {
       setEditName(user.name || '');
+      setEditUsername(user.username || '');
       setEditBio(user.bio || '');
       setEditAvatar(user.avatarUrl || '');
       setEditWebsite(user.website || '');
@@ -104,12 +144,7 @@ function ProfileContent() {
   }, [user]);
 
   if (isLoading) {
-    return (
-      <div className="py-32 text-center space-y-4">
-        <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="text-sm text-white/50">Loading profile...</p>
-      </div>
-    );
+    return <ProfilePageSkeleton />;
   }
 
   if (!user) {
@@ -152,6 +187,7 @@ function ProfileContent() {
     try {
       await updateProfile(token, {
         name: editName,
+        username: editUsername,
         bio: editBio,
         avatarUrl: editAvatar,
         website: editWebsite,
@@ -166,6 +202,58 @@ function ProfileContent() {
       toast.error(msg);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    if (newPassword.length < 6) {
+      setPasswordError('Password baru minimal 6 karakter.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Konfirmasi password baru tidak cocok.');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      toast.success('Password updated successfully!');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setIsPasswordOpen(false);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password';
+      setPasswordError(msg);
+      toast.error(msg);
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteConfirmText.trim() !== 'CONFIRM') {
+      setDeleteError('Ketik "CONFIRM" untuk melanjutkan penghapusan akun.');
+      return;
+    }
+
+    setDeleteError(null);
+    setIsDeletingAccount(true);
+    try {
+      await deleteAccount();
+      setIsDeleteOpen(false);
+      toast.success('Akun berhasil dihapus');
+      router.push('/');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal menghapus akun';
+      setDeleteError(msg);
+      toast.error(msg);
+    } finally {
+      setIsDeletingAccount(false);
     }
   };
 
@@ -203,20 +291,67 @@ function ProfileContent() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsEditOpen(true)}
+                onClick={() => {
+                  setSaveError(null);
+                  setIsEditOpen(true);
+                }}
                 className="text-xs text-white/60 hover:text-white border border-white/10 hover:border-white/20 rounded-full px-3 py-1 transition-colors flex items-center gap-1"
               >
                 <Edit3 className="w-3 h-3" />
                 <span>Edit</span>
               </button>
-              <button
-                type="button"
-                onClick={logout}
-                className="text-xs text-white/40 hover:text-red-400 border border-white/10 hover:border-red-500/20 rounded-full px-2.5 py-1 transition-colors"
-                title="Sign Out"
-              >
-                <LogOut className="w-3 h-3" />
-              </button>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Account actions"
+                    className="h-7 w-7 inline-flex items-center justify-center text-white/60 hover:text-white border border-white/10 hover:border-white/20 rounded-full transition-colors"
+                  >
+                    <MoreHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-44 rounded-xl border-white/[0.1] bg-[#161b22] p-1 text-white shadow-2xl"
+                >
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setPasswordError(null);
+                      setCurrentPassword('');
+                      setNewPassword('');
+                      setConfirmPassword('');
+                      setIsPasswordOpen(true);
+                    }}
+                    className="rounded-lg px-2.5 py-2 text-xs text-white/85 focus:bg-white/[0.08] focus:text-white cursor-pointer gap-2"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-white/50" />
+                    <span>Change Password</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
+                    onClick={logout}
+                    className="rounded-lg px-2.5 py-2 text-xs text-white/85 focus:bg-white/[0.08] focus:text-white cursor-pointer gap-2"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-white/50" />
+                    <span>Sign Out</span>
+                  </DropdownMenuItem>
+
+                  <DropdownMenuSeparator className="my-1 bg-white/[0.08]" />
+
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setDeleteConfirmText('');
+                      setDeleteError(null);
+                      setIsDeleteOpen(true);
+                    }}
+                    className="rounded-lg px-2.5 py-2 text-xs text-red-400 focus:bg-red-500/15 focus:text-red-300 cursor-pointer gap-2"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Account</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
 
@@ -519,7 +654,12 @@ function ProfileContent() {
                   key={event.id}
                   className="flex items-center gap-3.5 sm:gap-4 p-2 sm:p-2.5 -mx-2 sm:-mx-2.5 rounded-2xl hover:bg-white/[0.04] transition-all group justify-between"
                 >
-                  <Link href={`/${event.slug}`} className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+                  <Link
+                    href={`/${event.slug}`}
+                    onMouseEnter={() => prefetchEventBySlug(event.slug)}
+                    onFocus={() => prefetchEventBySlug(event.slug)}
+                    className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1"
+                  >
                     {/* Square Thumbnail */}
                     <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-white/[0.05] ring-1 ring-white/[0.08] flex-shrink-0">
                       <img
@@ -560,6 +700,14 @@ function ProfileContent() {
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <Link
                       href={`/manage/${event.slug}`}
+                      onMouseEnter={() => {
+                        prefetchEventBySlug(event.slug);
+                        prefetchGuests(event.id);
+                      }}
+                      onFocus={() => {
+                        prefetchEventBySlug(event.slug);
+                        prefetchGuests(event.id);
+                      }}
                       className="luma-btn luma-btn-primary px-3 py-1.5 text-xs font-semibold"
                     >
                       Manage
@@ -616,6 +764,8 @@ function ProfileContent() {
                     )}
                     <Link
                       href={`/calendar/${cal.slug}`}
+                      onMouseEnter={() => prefetchCalendarBySlug(cal.slug)}
+                      onFocus={() => prefetchCalendarBySlug(cal.slug)}
                       className="inline-block text-xs font-semibold text-blue-400 hover:text-blue-300"
                     >
                       View Calendar →
@@ -668,6 +818,8 @@ function ProfileContent() {
                     )}
                     <Link
                       href={`/calendar/${cal.slug}`}
+                      onMouseEnter={() => prefetchCalendarBySlug(cal.slug)}
+                      onFocus={() => prefetchCalendarBySlug(cal.slug)}
                       className="inline-block text-xs font-semibold text-blue-400 hover:text-blue-300"
                     >
                       View Calendar →
@@ -703,6 +855,28 @@ function ProfileContent() {
                 onChange={(e) => setEditName(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] text-sm text-white focus:outline-none focus:border-blue-500"
               />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-white/70">Username</label>
+              <div className="relative">
+                <span className="text-sm text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2">@</span>
+                <input
+                  type="text"
+                  required
+                  value={editUsername}
+                  onChange={(e) =>
+                    setEditUsername(
+                      e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '')
+                    )
+                  }
+                  placeholder="username"
+                  className="w-full pl-8 pr-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] text-sm font-mono text-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <p className="text-[11px] text-white/40">
+                3-30 characters (a-z, 0-9, _, -). Used for your profile URL and login.
+              </p>
             </div>
 
             <div className="space-y-1">
@@ -807,6 +981,212 @@ function ProfileContent() {
         </DialogContent>
       </Dialog>
 
+      {/* ================= DELETE ACCOUNT CONFIRM DIALOG ================= */}
+      <Dialog
+        open={isDeleteOpen}
+        onOpenChange={(open) => {
+          setIsDeleteOpen(open);
+          if (!open) {
+            setDeleteConfirmText('');
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-[#161b22] border-white/[0.1] text-white p-6 shadow-2xl">
+          <DialogHeader className="space-y-1.5 text-left">
+            <DialogTitle className="text-lg font-bold text-white">
+              Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/60 leading-relaxed">
+              This will permanently delete your account (<strong className="text-white">{user.email}</strong>) and cannot be undone. Type <code className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-red-300">CONFIRM</code> below to proceed.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+              {deleteError}
+            </div>
+          )}
+
+          <form onSubmit={handleDeleteAccount} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-white/70">
+                Type CONFIRM to delete
+              </label>
+              <input
+                type="text"
+                required
+                autoComplete="off"
+                placeholder="CONFIRM"
+                value={deleteConfirmText}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  if (deleteError) setDeleteError(null);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/[0.08] font-mono text-sm text-white placeholder-white/30 focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setIsDeleteOpen(false)}
+                className="luma-btn luma-btn-secondary px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isDeletingAccount || deleteConfirmText.trim() !== 'CONFIRM'}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingAccount ? 'Deleting...' : 'Delete Account'}</span>
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= CHANGE PASSWORD DIALOG ================= */}
+      <Dialog open={isPasswordOpen} onOpenChange={setIsPasswordOpen}>
+        <DialogContent className="sm:max-w-md bg-[#161b22] border-white/[0.1] text-white p-6 shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-white">Change Password</DialogTitle>
+          </DialogHeader>
+
+          {passwordError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+              {passwordError}
+            </div>
+          )}
+
+          <form onSubmit={handleChangePassword} className="space-y-4 pt-2">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-white/70">Current Password</label>
+              <input
+                type="password"
+                required
+                placeholder="Enter current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] text-sm text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-white/70">New Password</label>
+              <input
+                type="password"
+                required
+                placeholder="At least 6 characters"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] text-sm text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-white/70">Confirm New Password</label>
+              <input
+                type="password"
+                required
+                placeholder="Repeat new password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-white/[0.05] border border-white/[0.08] text-sm text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsPasswordOpen(false)}
+                className="luma-btn luma-btn-secondary px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isUpdatingPassword}
+                className="luma-btn luma-btn-primary px-5 py-2 text-xs font-bold disabled:opacity-50"
+              >
+                {isUpdatingPassword ? 'Updating...' : 'Update Password'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ================= DELETE ACCOUNT CONFIRM DIALOG ================= */}
+      <Dialog
+        open={isDeleteOpen}
+        onOpenChange={(open) => {
+          setIsDeleteOpen(open);
+          if (!open) {
+            setDeleteConfirmText('');
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-[#161b22] border-white/[0.1] text-white p-6 shadow-2xl">
+          <DialogHeader className="space-y-1.5 text-left">
+            <DialogTitle className="text-lg font-bold text-white">
+              Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/60 leading-relaxed">
+              This will permanently delete your account (<strong className="text-white">{user.email}</strong>) and cannot be undone. Type <code className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-red-300">CONFIRM</code> below to proceed.
+            </DialogDescription>
+          </DialogHeader>
+
+          {deleteError && (
+            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+              {deleteError}
+            </div>
+          )}
+
+          <form onSubmit={handleDeleteAccount} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-white/70">
+                Type CONFIRM to delete
+              </label>
+              <input
+                type="text"
+                required
+                autoComplete="off"
+                placeholder="CONFIRM"
+                value={deleteConfirmText}
+                onChange={(e) => {
+                  setDeleteConfirmText(e.target.value);
+                  if (deleteError) setDeleteError(null);
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/[0.08] font-mono text-sm text-white placeholder-white/30 focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => setIsDeleteOpen(false)}
+                className="luma-btn luma-btn-secondary px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isDeletingAccount || deleteConfirmText.trim() !== 'CONFIRM'}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingAccount ? 'Deleting...' : 'Delete Account'}</span>
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* ================= TICKET QR PASS MODAL ================= */}
       {selectedTicket && (
         <Dialog open={!!selectedTicket} onOpenChange={() => setSelectedTicket(null)}>
@@ -870,14 +1250,7 @@ function ProfileContent() {
 
 export default function ProfilePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="py-32 text-center space-y-4">
-          <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-white/50">Loading profile...</p>
-        </div>
-      }
-    >
+    <Suspense fallback={<ProfilePageSkeleton />}>
       <ProfileContent />
     </Suspense>
   );

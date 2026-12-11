@@ -1,8 +1,9 @@
 'use client';
 
+import { TimelineSkeleton } from '@/components/PageSkeletons';
 import TimelineSection from '@/components/TimelineSection';
 import { useAuth } from '@/context/AuthContext';
-import { EventItem, fetchEvents } from '@/lib/api';
+import { EventItem, fetchEvents, getCachedEvents } from '@/lib/api';
 import { Calendar as CalIcon, Plus, Search, Share2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -24,8 +25,12 @@ export default function CityEventsView({ initialCity = 'San Francisco' }: CityEv
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [timeframe, setTimeframe] = useState<'upcoming' | 'past'>('upcoming');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [events, setEvents] = useState<EventItem[]>(
+    () => getCachedEvents({ timeframe: 'upcoming', city: initialCity }) ?? []
+  );
+  const [loading, setLoading] = useState<boolean>(
+    () => !getCachedEvents({ timeframe: 'upcoming', city: initialCity })
+  );
 
   useEffect(() => {
     if (initialCity) {
@@ -35,14 +40,21 @@ export default function CityEventsView({ initialCity = 'San Francisco' }: CityEv
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-
-    fetchEvents({
+    const queryParams = {
       timeframe,
       city: activeCity,
       category: selectedCategory === 'All' ? undefined : selectedCategory,
       search: searchQuery || undefined,
-    })
+    };
+    const cached = getCachedEvents(queryParams);
+    if (cached) {
+      setEvents(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    fetchEvents(queryParams)
       .then((data) => {
         if (active) {
           setEvents(data);
@@ -211,10 +223,7 @@ export default function CityEventsView({ initialCity = 'San Francisco' }: CityEv
 
       {/* Events Timeline Container */}
       {loading ? (
-        <div className="py-20 text-center space-y-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-slate-400 dark:text-white/40">Loading events in {activeCity}...</p>
-        </div>
+        <TimelineSkeleton sections={2} />
       ) : dateKeys.length === 0 ? (
         <div className="py-20 text-center border border-dashed border-black/[0.1] dark:border-white/[0.1] rounded-2xl p-8 space-y-4">
           <CalIcon className="w-10 h-10 text-slate-300 dark:text-white/20 mx-auto" />

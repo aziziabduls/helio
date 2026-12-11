@@ -1,5 +1,6 @@
 'use client';
 
+import { EventSearchSkeleton } from '@/components/PageSkeletons';
 import {
   CommandDialog,
   CommandEmpty,
@@ -155,10 +156,7 @@ export default function EventSearchBar({
 
         <CommandList className="max-h-[380px] p-2 overflow-y-auto">
           {isLoading ? (
-            <div className="py-8 text-center text-xs text-white/40 flex items-center justify-center gap-2">
-              <span className="w-3.5 h-3.5 border-2 border-white/20 border-t-white/80 rounded-full animate-spin" />
-              Searching events...
-            </div>
+            <EventSearchSkeleton count={4} />
           ) : results.length === 0 ? (
             <CommandEmpty className="py-8 text-center text-xs text-white/40">
               No events found matching "{query}". Try searching by name, city, or #category.

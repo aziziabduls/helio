@@ -1,9 +1,10 @@
 'use client';
 
 import EventCard from '@/components/EventCard';
+import { EventCardSkeletonList } from '@/components/PageSkeletons';
 import SpecularButton from '@/components/SpecularButton';
 import { useAuth } from '@/context/AuthContext';
-import { EventItem, fetchEvents } from '@/lib/api';
+import { EventItem, fetchEvents, getCachedEvents } from '@/lib/api';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Compass, Plus, Sparkles, Ticket, Users } from 'lucide-react';
 import dynamic from 'next/dynamic';
@@ -41,8 +42,12 @@ export default function LandingPage() {
   // const [heroEffect, setHeroEffect] = useState<'grainient' | 'lightrays' | 'waves'>('waves');
   const [heroEffect, setHeroEffect] = useState<'grainient' | 'lightrays' | 'waves'>('grainient');
   // const [heroEffect, setHeroEffect] = useState<'grainient' | 'lightrays' | 'waves'>('lightrays');
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [events, setEvents] = useState<EventItem[]>(
+    () => getCachedEvents({ timeframe: 'upcoming', perPage: 4 }) ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !getCachedEvents({ timeframe: 'upcoming', perPage: 4 })
+  );
 
   const handleCreateClick = (e: React.MouseEvent) => {
     if (!user) {
@@ -272,10 +277,7 @@ export default function LandingPage() {
         </div>
 
         {loading ? (
-          <div className="py-16 text-center">
-            <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-slate-400 dark:text-white/40 mt-3">Loading upcoming events...</p>
-          </div>
+          <EventCardSkeletonList count={4} />
         ) : events.length === 0 ? (
           <div className="py-12 text-center border border-dashed border-black/[0.1] dark:border-white/[0.1] rounded-2xl p-6">
             <p className="text-sm text-slate-600 dark:text-white/60">No upcoming events right now.</p>

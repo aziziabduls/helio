@@ -1,7 +1,8 @@
 'use client';
 
+import { TimelineSkeleton } from '@/components/PageSkeletons';
 import TimelineSection from '@/components/TimelineSection';
-import { EventItem, fetchEvents } from '@/lib/api';
+import { EventItem, fetchEvents, getCachedEvents } from '@/lib/api';
 import { Calendar as CalIcon, MapPin, Plus, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -13,12 +14,20 @@ function EventsPageContent() {
   const categoryParam = searchParams.get('category');
   const calendarSlugParam = searchParams.get('calendarSlug');
 
+  const initialFilter = {
+    timeframe: 'upcoming' as const,
+    category: (categoryParam || 'All') === 'All' ? undefined : (categoryParam || undefined),
+    city: cityParam || undefined,
+    calendarSlug: calendarSlugParam || undefined,
+    search: undefined,
+  };
+
   const [timeframe, setTimeframe] = useState<'upcoming' | 'past'>('upcoming');
   const [selectedCategory, setSelectedCategory] = useState<string>(categoryParam || 'All');
   const [cityFilter, setCityFilter] = useState<string | null>(cityParam);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [events, setEvents] = useState<EventItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [events, setEvents] = useState<EventItem[]>(() => getCachedEvents(initialFilter) ?? []);
+  const [loading, setLoading] = useState<boolean>(() => !getCachedEvents(initialFilter));
 
   const categories = ['All', 'AI', 'Tech', 'Arts & Culture', 'Food & Drink', 'Running', 'Fitness'];
 
@@ -29,15 +38,22 @@ function EventsPageContent() {
 
   useEffect(() => {
     let isMounted = true;
-    setLoading(true);
-
-    fetchEvents({
+    const queryParams = {
       timeframe,
       category: selectedCategory === 'All' ? undefined : selectedCategory,
       city: cityFilter || undefined,
       calendarSlug: calendarSlugParam || undefined,
       search: searchQuery || undefined,
-    })
+    };
+    const cached = getCachedEvents(queryParams);
+    if (cached) {
+      setEvents(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
+    fetchEvents(queryParams)
       .then((data) => {
         if (isMounted) {
           setEvents(data);
@@ -154,10 +170,7 @@ function EventsPageContent() {
 
       {/* Events Timeline Container */}
       {loading ? (
-        <div className="py-20 text-center space-y-3">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs text-white/40">Loading events...</p>
-        </div>
+        <TimelineSkeleton sections={2} />
       ) : dateKeys.length === 0 ? (
         <div className="py-20 text-center border border-dashed border-white/[0.1] rounded-2xl p-8 space-y-4">
           <CalIcon className="w-10 h-10 text-white/20 mx-auto" />
@@ -195,8 +208,8 @@ export default function EventsPage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-4xl mx-auto px-4 py-20 text-center">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-10 pb-24">
+          <TimelineSkeleton sections={2} />
         </div>
       }
     >

@@ -18,6 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ManageEventSkeleton } from '@/components/PageSkeletons';
 import QrCheckInScanner from '@/components/QrCheckInScanner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -53,6 +54,8 @@ import {
   deleteRegistration,
   fetchEventBySlug,
   fetchGuests,
+  getCachedEventBySlug,
+  getCachedGuests,
   updateRegistrationStatus,
 } from '@/lib/api';
 import { formatEventDate } from '@/lib/utils';
@@ -109,9 +112,19 @@ export default function ManageEventPage() {
   const params = useParams();
   const slug = params?.slug as string;
 
-  const [event, setEvent] = useState<EventItem | null>(null);
-  const [guests, setGuests] = useState<Registration[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [event, setEvent] = useState<EventItem | null>(() =>
+    slug ? getCachedEventBySlug(slug) : null
+  );
+  const [guests, setGuests] = useState<Registration[]>(() => {
+    const cachedEvt = slug ? getCachedEventBySlug(slug) : null;
+    if (!cachedEvt) return [];
+    return getCachedGuests(cachedEvt.id) ?? getCachedGuests(slug) ?? [];
+  });
+  const [loading, setLoading] = useState(() => {
+    const cachedEvt = slug ? getCachedEventBySlug(slug) : null;
+    if (!cachedEvt) return true;
+    return !(getCachedGuests(cachedEvt.id) || getCachedGuests(slug));
+  });
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [workspaceTab, setWorkspaceTab] = useState<'guests' | 'tickets'>('guests');
@@ -248,14 +261,7 @@ export default function ManageEventPage() {
   }, [event, guests]);
 
   if (loading) {
-    return (
-      <div className="max-w-6xl mx-auto px-6 pt-12 pb-20">
-        <div className="rounded-xl border border-white/[0.08] bg-[#11141c] p-12 text-center space-y-3">
-          <div className="w-6 h-6 border-2 border-[#3b82f6] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-[#a3a9b8]">Loading guest manifest</p>
-        </div>
-      </div>
-    );
+    return <ManageEventSkeleton />;
   }
 
   if (!event) {

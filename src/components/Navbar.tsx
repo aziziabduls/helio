@@ -1,6 +1,7 @@
 'use client';
 
 import { useAuth } from '@/context/AuthContext';
+import { prefetchDiscoverData, prefetchEvents } from '@/lib/api';
 import { Calendar as CalendarIcon, Compass, LogOut, Plus, Search, User as UserIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -107,6 +108,8 @@ export default function Navbar() {
           <div className="flex items-center gap-4">
             <Link
               href="/events"
+              onMouseEnter={() => prefetchEvents({ timeframe: 'upcoming' })}
+              onFocus={() => prefetchEvents({ timeframe: 'upcoming' })}
               className={`text-[13px] font-semibold transition-colors flex items-center gap-1 ${pathname === '/events'
                 ? 'text-white'
                 : 'text-white/70 hover:text-white'
@@ -118,6 +121,8 @@ export default function Navbar() {
 
             <Link
               href="/discover"
+              onMouseEnter={prefetchDiscoverData}
+              onFocus={prefetchDiscoverData}
               className={`text-[13px] font-semibold transition-colors flex items-center gap-1 ${pathname === '/discover'
                 ? 'text-white'
                 : 'text-white/70 hover:text-white'
@@ -139,6 +144,8 @@ export default function Navbar() {
           <Link
             href="/events"
             aria-label="Events"
+            onMouseEnter={() => prefetchEvents({ timeframe: 'upcoming' })}
+            onFocus={() => prefetchEvents({ timeframe: 'upcoming' })}
             className={`sm:hidden text-sm flex-shrink-0 transition-colors ${pathname === '/events' ? 'text-white' : 'text-white/70 hover:text-white'
               }`}
           >
@@ -148,6 +155,8 @@ export default function Navbar() {
           <Link
             href="/discover"
             aria-label="Discover"
+            onMouseEnter={prefetchDiscoverData}
+            onFocus={prefetchDiscoverData}
             className={`sm:hidden text-sm flex-shrink-0 transition-colors ${pathname === '/discover' ? 'text-white' : 'text-white/70 hover:text-white'
               }`}
           >

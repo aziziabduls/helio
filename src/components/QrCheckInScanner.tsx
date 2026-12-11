@@ -7,6 +7,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { toast } from '@/components/ui/sonner';
 import {
   Table,
@@ -57,7 +64,10 @@ export default function QrCheckInScanner({
   const processingRef = useRef<boolean>(false);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [streamVersion, setStreamVersion] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameras, setCameras] = useState<{ deviceId: string; label: string }[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [manualKey, setManualKey] = useState('');
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
   const [lastOutcome, setLastOutcome] = useState<ScanOutcome | null>(null);
@@ -66,6 +76,48 @@ export default function QrCheckInScanner({
   useEffect(() => {
     guestsRef.current = guests;
   }, [guests]);
+
+  const refreshCameras = useCallback(async (activeStream?: MediaStream | null) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return;
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices
+        .filter((d) => d.kind === 'videoinput' && d.deviceId)
+        .map((d, index) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Camera ${index + 1}`,
+        }));
+      setCameras(videoInputs);
+
+      const activeId = activeStream?.getVideoTracks()[0]?.getSettings()?.deviceId;
+      if (activeId && videoInputs.some((c) => c.deviceId === activeId)) {
+        setSelectedDeviceId(activeId);
+      } else if (videoInputs.length > 0) {
+        setSelectedDeviceId((prev) =>
+          prev && videoInputs.some((c) => c.deviceId === prev)
+            ? prev
+            : videoInputs[0].deviceId
+        );
+      }
+    } catch {
+      // Ignore enumerateDevices failures when permissions are not granted yet.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCameras();
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!mediaDevices?.addEventListener) return;
+    const onDeviceChange = () => {
+      void refreshCameras(streamRef.current);
+    };
+    mediaDevices.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      mediaDevices.removeEventListener('devicechange', onDeviceChange);
+    };
+  }, [refreshCameras]);
 
   const stopCamera = useCallback(() => {
     if (rafRef.current !== null) {
@@ -206,27 +258,53 @@ export default function QrCheckInScanner({
     rafRef.current = requestAnimationFrame(scanLoop);
   }, [handlePassCode]);
 
-  const startCamera = async () => {
-    setCameraError(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera access is not supported in this browser');
-      return;
-    }
+  const startCamera = useCallback(
+    async (deviceIdOverride?: string) => {
+      setCameraError(null);
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Camera access is not supported in this browser');
+        return;
+      }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      setCameraActive(true);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Unable to access camera. Check browser permissions';
-      setCameraError(message);
-      setCameraActive(false);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+
+      const targetDeviceId =
+        deviceIdOverride !== undefined ? deviceIdOverride : selectedDeviceId;
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: targetDeviceId
+            ? { deviceId: { exact: targetDeviceId } }
+            : { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        streamRef.current = stream;
+        await refreshCameras(stream);
+        setCameraActive(true);
+        setStreamVersion((v) => v + 1);
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to access camera. Check browser permissions';
+        setCameraError(message);
+        setCameraActive(false);
+      }
+    },
+    [refreshCameras, selectedDeviceId]
+  );
+
+  const handleCameraChange = (nextDeviceId: string) => {
+    setSelectedDeviceId(nextDeviceId);
+    if (cameraActive) {
+      void startCamera(nextDeviceId);
     }
   };
 
@@ -251,7 +329,7 @@ export default function QrCheckInScanner({
         rafRef.current = null;
       }
     };
-  }, [cameraActive, scanLoop, stopCamera]);
+  }, [cameraActive, streamVersion, scanLoop, stopCamera]);
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,29 +381,53 @@ export default function QrCheckInScanner({
             </p>
           </div>
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={cameraActive ? stopCamera : startCamera}
-            variant={cameraActive ? 'outline' : 'default'}
-            className={
-              cameraActive
-                ? 'h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5] hover:bg-[#222734] text-xs font-medium gap-2 transition-colors duration-150 active:scale-[0.98]'
-                : 'h-9 rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90 text-xs font-medium gap-2 shadow-none transition-colors duration-150 active:scale-[0.98]'
-            }
-          >
-            {cameraActive ? (
-              <>
-                <CameraOff className="w-4 h-4 stroke-[1.5]" />
-                <span>Stop camera</span>
-              </>
-            ) : (
-              <>
-                <Camera className="w-4 h-4 stroke-[1.5]" />
-                <span>Open camera</span>
-              </>
+          <div className="flex flex-wrap items-center gap-2">
+            {cameras.length > 0 && (
+              <Select value={selectedDeviceId} onValueChange={handleCameraChange}>
+                <SelectTrigger
+                  aria-label="Camera source"
+                  className="h-9 w-full sm:w-52 rounded-lg border-white/[0.08] bg-[#1a1e28] text-xs font-medium text-[#eef0f5] focus:border-[#3b82f6]"
+                >
+                  <SelectValue placeholder="Select camera" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border-white/[0.08] bg-[#11141c] text-[#eef0f5]">
+                  {cameras.map((cam) => (
+                    <SelectItem
+                      key={cam.deviceId}
+                      value={cam.deviceId}
+                      className="rounded-lg text-xs text-[#eef0f5] focus:bg-[#1a1e28] focus:text-[#eef0f5]"
+                    >
+                      {cam.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-          </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={cameraActive ? stopCamera : () => void startCamera()}
+              variant={cameraActive ? 'outline' : 'default'}
+              className={
+                cameraActive
+                  ? 'h-9 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#eef0f5] hover:bg-[#222734] text-xs font-medium gap-2 transition-colors duration-150 active:scale-[0.98]'
+                  : 'h-9 rounded-lg bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90 text-xs font-medium gap-2 shadow-none transition-colors duration-150 active:scale-[0.98]'
+              }
+            >
+              {cameraActive ? (
+                <>
+                  <CameraOff className="w-4 h-4 stroke-[1.5]" />
+                  <span>Stop camera</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4 stroke-[1.5]" />
+                  <span>Open camera</span>
+                </>
+              )}
+            </Button>
+          </div>
         </div>
       </CardHeader>
 

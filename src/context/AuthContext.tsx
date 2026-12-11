@@ -1,6 +1,19 @@
 'use client';
 
-import { UserProfile, fetchMe, loginUser, signupUser } from '@/lib/api';
+import {
+  UserProfile,
+  changeUserPassword,
+  clearAuthCaches,
+  deleteOwnAccount,
+  fetchMe,
+  loginUser,
+  resendSignupOtp as apiResendSignupOtp,
+  sendForgotPasswordOtp as apiSendForgotPasswordOtp,
+  signupUser,
+  updateUserPassword,
+  verifyForgotPasswordOtp as apiVerifyForgotPasswordOtp,
+  verifySignupOtp as apiVerifySignupOtp,
+} from '@/lib/api';
 import { getSupabaseClient } from '@/lib/supabase/client';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
@@ -9,7 +22,14 @@ interface AuthContextType {
   token: string | null;
   isLoading: boolean;
   login: (email: string, password?: string) => Promise<void>;
-  signup: (name: string, email: string, password?: string) => Promise<void>;
+  signup: (name: string, email: string, password?: string) => Promise<{ requiresOtp: boolean }>;
+  verifySignupOtp: (email: string, otp: string, name?: string) => Promise<void>;
+  resendSignupOtp: (email: string) => Promise<void>;
+  sendForgotPasswordOtp: (email: string) => Promise<void>;
+  verifyForgotPasswordOtp: (email: string, otp: string) => Promise<void>;
+  completePasswordReset: (newPassword: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  deleteAccount: () => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   isAuthModalOpen: boolean;
@@ -102,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshUser]);
 
   const login = async (email: string, password?: string) => {
+    clearAuthCaches();
     const result = await loginUser({ email, password });
     if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_FORCE_MOCK === 'true') {
       localStorage.setItem(TOKEN_KEY, result.token);
@@ -113,15 +134,68 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signup = async (name: string, email: string, password?: string) => {
     const result = await signupUser({ name, email, password });
-    if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_FORCE_MOCK === 'true') {
+    if (result.requiresOtp) {
+      return { requiresOtp: true };
+    }
+    if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_FORCE_MOCK === 'true' && result.token) {
       localStorage.setItem(TOKEN_KEY, result.token);
     }
     setToken(result.token);
     setUser(result.user);
     setIsAuthModalOpen(false);
+    return { requiresOtp: false };
+  };
+
+  const verifySignupOtp = async (email: string, otp: string, name?: string) => {
+    clearAuthCaches();
+    const result = await apiVerifySignupOtp({ email, token: otp, name });
+    setToken(result.token);
+    setUser(result.user);
+    setIsAuthModalOpen(false);
+  };
+
+  const resendSignupOtp = async (email: string) => {
+    await apiResendSignupOtp(email);
+  };
+
+  const sendForgotPasswordOtp = async (email: string) => {
+    await apiSendForgotPasswordOtp(email);
+  };
+
+  const verifyForgotPasswordOtp = async (email: string, otp: string) => {
+    clearAuthCaches();
+    const result = await apiVerifyForgotPasswordOtp({ email, token: otp });
+    setToken(result.token);
+    setUser(result.user);
+  };
+
+  const completePasswordReset = async (newPassword: string) => {
+    await updateUserPassword(newPassword);
+    setIsAuthModalOpen(false);
+  };
+
+  const changePassword = async (currentPassword: string, newPassword: string) => {
+    if (!user?.email) {
+      throw new Error('Akun email tidak ditemukan.');
+    }
+    await changeUserPassword({
+      email: user.email,
+      currentPassword,
+      newPassword,
+    });
+  };
+
+  const deleteAccount = async () => {
+    await deleteOwnAccount();
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    setToken(null);
+    setUser(null);
   };
 
   const logout = async () => {
+    clearAuthCaches();
     if (typeof window !== 'undefined') {
       localStorage.removeItem(TOKEN_KEY);
     }
@@ -141,6 +215,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         login,
         signup,
+        verifySignupOtp,
+        resendSignupOtp,
+        sendForgotPasswordOtp,
+        verifyForgotPasswordOtp,
+        completePasswordReset,
+        changePassword,
+        deleteAccount,
         logout,
         refreshUser,
         isAuthModalOpen,

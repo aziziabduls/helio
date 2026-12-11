@@ -1,7 +1,12 @@
 'use client';
 
 import { useAuth } from '@/context/AuthContext';
-import { EventItem } from '@/lib/api';
+import {
+  EventItem,
+  prefetchCalendarBySlug,
+  prefetchEventBySlug,
+  prefetchGuests,
+} from '@/lib/api';
 import { formatEventTime } from '@/lib/utils';
 import { MapPin, Settings, Users } from 'lucide-react';
 import Link from 'next/link';
@@ -52,7 +57,12 @@ export default function EventCard({ event }: EventCardProps) {
         </div>
 
         {/* Title */}
-        <Link href={`/${event.slug}`} className="block">
+        <Link
+          href={`/${event.slug}`}
+          onMouseEnter={() => prefetchEventBySlug(event.slug)}
+          onFocus={() => prefetchEventBySlug(event.slug)}
+          className="block"
+        >
           <h3 className="text-sm sm:text-xl font-semibold text-white group-hover:text-blue-400 transition-colors line-clamp-2">
             {event.name}
           </h3>
@@ -83,6 +93,8 @@ export default function EventCard({ event }: EventCardProps) {
                 in{' '}
                 <Link
                   href={`/calendar/${event.calendar.slug}`}
+                  onMouseEnter={() => prefetchCalendarBySlug(event.calendar!.slug)}
+                  onFocus={() => prefetchCalendarBySlug(event.calendar!.slug)}
                   className="text-white/80 hover:text-blue-400 hover:underline transition-colors"
                 >
                   {event.calendar.name}
@@ -152,6 +164,14 @@ export default function EventCard({ event }: EventCardProps) {
           {isOwner && (
             <Link
               href={`/manage/${event.slug}`}
+              onMouseEnter={() => {
+                prefetchEventBySlug(event.slug);
+                prefetchGuests(event.id);
+              }}
+              onFocus={() => {
+                prefetchEventBySlug(event.slug);
+                prefetchGuests(event.id);
+              }}
               className="flex items-center gap-1 text-white/70 hover:text-white transition-colors"
               title="Host Dashboard & Guest List"
               aria-label="Host Dashboard and Guest List"
@@ -166,6 +186,8 @@ export default function EventCard({ event }: EventCardProps) {
       {/* Cover Image Right (Portrait Aspect Ratio) */}
       <Link
         href={`/${event.slug}`}
+        onMouseEnter={() => prefetchEventBySlug(event.slug)}
+        onFocus={() => prefetchEventBySlug(event.slug)}
         className="w-24 sm:w-28 md:w-32 aspect-[3/4] flex-shrink-0 rounded-2xl overflow-hidden bg-white/[0.05] relative self-start sm:self-center"
       >
         {/* coverCardUrl yg square, untuk tampilan card */}

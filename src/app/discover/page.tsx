@@ -2,6 +2,7 @@
 
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/sonner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/context/AuthContext';
@@ -15,6 +16,13 @@ import {
   fetchCities,
   fetchEvents,
   fetchFollowedCalendarSlugs,
+  getCachedCalendars,
+  getCachedCategories,
+  getCachedCities,
+  getCachedEvents,
+  getCachedFollowedCalendarSlugs,
+  prefetchCalendarBySlug,
+  prefetchEventBySlug,
   toggleFollowCalendar,
 } from '@/lib/api';
 import {
@@ -87,13 +95,31 @@ function detectDefaultCity(): string {
 
 export default function DiscoverPage() {
   const { user, openAuthModal, refreshUser } = useAuth();
-  const [following, setFollowing] = useState<Record<string, boolean>>({});
+  const [following, setFollowing] = useState<Record<string, boolean>>(() => {
+    const slugs = getCachedFollowedCalendarSlugs();
+    if (!slugs) return {};
+    const map: Record<string, boolean> = {};
+    for (const s of slugs) map[s] = true;
+    return map;
+  });
   const [followLoading, setFollowLoading] = useState<Record<string, boolean>>({});
   const [selectedCity, setSelectedCity] = useState<string>('Jakarta');
-  const [popularEvents, setPopularEvents] = useState<EventItem[]>([]);
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [calendars, setCalendars] = useState<Calendar[]>([]);
-  const [cities, setCities] = useState<CityItem[]>([]);
+  const [popularEvents, setPopularEvents] = useState<EventItem[]>(() => {
+    const cachedCity = getCachedEvents({ city: 'Jakarta', timeframe: 'all' });
+    if (cachedCity && cachedCity.length > 0) return cachedCity;
+    return getCachedEvents({ timeframe: 'all' }) ?? [];
+  });
+  const [categories, setCategories] = useState<CategoryItem[]>(() => getCachedCategories() ?? []);
+  const [calendars, setCalendars] = useState<Calendar[]>(() => getCachedCalendars() ?? []);
+  const [cities, setCities] = useState<CityItem[]>(() => getCachedCities() ?? []);
+  const [loadingPopular, setLoadingPopular] = useState(
+    () =>
+      getCachedEvents({ city: 'Jakarta', timeframe: 'all' }) === null &&
+      getCachedEvents({ timeframe: 'all' }) === null
+  );
+  const [loadingCategories, setLoadingCategories] = useState(() => getCachedCategories() === null);
+  const [loadingCalendars, setLoadingCalendars] = useState(() => getCachedCalendars() === null);
+  const [loadingCities, setLoadingCities] = useState(() => getCachedCities() === null);
 
   const toggleFollow = async (slug: string) => {
     if (!user) {
@@ -124,9 +150,18 @@ export default function DiscoverPage() {
 
   // 1. Load categories, calendars, and cities directly from database
   useEffect(() => {
-    fetchCategories().then(setCategories).catch(console.error);
-    fetchCalendars().then(setCalendars).catch(console.error);
-    fetchCities().then(setCities).catch(console.error);
+    fetchCategories()
+      .then(setCategories)
+      .catch(console.error)
+      .finally(() => setLoadingCategories(false));
+    fetchCalendars()
+      .then(setCalendars)
+      .catch(console.error)
+      .finally(() => setLoadingCalendars(false));
+    fetchCities()
+      .then(setCities)
+      .catch(console.error)
+      .finally(() => setLoadingCities(false));
   }, []);
 
   useEffect(() => {
@@ -189,25 +224,39 @@ export default function DiscoverPage() {
   // 3. Fetch events matching selectedCity, fallback to all events if city has no events yet
   useEffect(() => {
     let isMounted = true;
+    const cachedCityEvents = getCachedEvents({ city: selectedCity, timeframe: 'all' });
+    const cachedAllEvents = getCachedEvents({ timeframe: 'all' });
+    const cachedPopular =
+      cachedCityEvents && cachedCityEvents.length > 0 ? cachedCityEvents : cachedAllEvents;
+
+    if (cachedPopular) {
+      setPopularEvents(cachedPopular);
+      setLoadingPopular(false);
+    } else {
+      setLoadingPopular(true);
+    }
+
     fetchEvents({ city: selectedCity, timeframe: 'all' })
-      .then((data) => {
-        if (isMounted) {
-          if (data && data.length > 0) {
-            setPopularEvents(data);
-          } else {
-            // If no events found for the detected city, fetch general events so page is full
-            fetchEvents({ timeframe: 'all' })
-              .then((allData) => {
-                if (isMounted && allData && allData.length > 0) {
-                  setPopularEvents(allData);
-                }
-              })
-              .catch(() => { });
+      .then(async (data) => {
+        if (!isMounted) return;
+        if (data && data.length > 0) {
+          setPopularEvents(data);
+          return;
+        }
+        try {
+          const allData = await fetchEvents({ timeframe: 'all' });
+          if (isMounted && allData && allData.length > 0) {
+            setPopularEvents(allData);
           }
+        } catch {
+          // ignore
         }
       })
       .catch((err) => {
         console.error('Failed to load events for', selectedCity, err);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingPopular(false);
       });
 
     return () => {
@@ -249,39 +298,56 @@ export default function DiscoverPage() {
         </div>
 
         {/* 2-Column Grid matching Screenshot */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
-          {popularEvents.slice(0, 6).map((event) => (
-            <Link
-              key={event.id || event.slug}
-              href={`/${event.slug}`}
-              className="flex items-start gap-4 group cursor-pointer"
-            >
-              {/* Cover Image Thumbnail (Portrait Aspect Ratio) */}
-              <div className="w-20 h-20 sm:w-24 sm:h-24 aspect-square sm:aspect-[3/4] rounded-2xl overflow-hidden bg-white/[0.05] border border-white/[0.08] flex-shrink-0 relative shadow-sm">
-                <img
-                  src={event.coverUrl}
-                  alt={event.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-              </div>
-
-              {/* Event Metadata */}
-              <div className="flex-1 min-w-0 space-y-1 pt-0.5">
-                <div className="text-xs text-white/50 font-medium">
-                  {formatPopularEventDate(event.startAt)}
-                </div>
-
-                <h3 className="text-sm sm:text-base font-bold text-white group-hover:text-blue-400 transition-colors line-clamp-2 leading-snug">
-                  {event.name}
-                </h3>
-
-                <div className="text-xs text-white/40 truncate">
-                  {event.address || event.city}
+        {loadingPopular ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex items-start gap-4">
+                <Skeleton className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-white/[0.07] flex-shrink-0" />
+                <div className="flex-1 space-y-2 py-1">
+                  <Skeleton className="h-3 w-24 bg-white/[0.06]" />
+                  <Skeleton className="h-4 w-5/6 bg-white/[0.08]" />
+                  <Skeleton className="h-3 w-1/2 bg-white/[0.05]" />
                 </div>
               </div>
-            </Link>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+            {popularEvents.slice(0, 6).map((event) => (
+              <Link
+                key={event.id || event.slug}
+                href={`/${event.slug}`}
+                onMouseEnter={() => prefetchEventBySlug(event.slug)}
+                onFocus={() => prefetchEventBySlug(event.slug)}
+                className="flex items-start gap-4 group cursor-pointer"
+              >
+                {/* Cover Image Thumbnail (Portrait Aspect Ratio) */}
+                <div className="w-20 h-20 sm:w-24 sm:h-24 aspect-square sm:aspect-[3/4] rounded-2xl overflow-hidden bg-white/[0.05] border border-white/[0.08] flex-shrink-0 relative shadow-sm">
+                  <img
+                    src={event.coverUrl}
+                    alt={event.name}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                </div>
+
+                {/* Event Metadata */}
+                <div className="flex-1 min-w-0 space-y-1 pt-0.5">
+                  <div className="text-xs text-white/50 font-medium">
+                    {formatPopularEventDate(event.startAt)}
+                  </div>
+
+                  <h3 className="text-sm sm:text-base font-bold text-white group-hover:text-blue-400 transition-colors line-clamp-2 leading-snug">
+                    {event.name}
+                  </h3>
+
+                  <div className="text-xs text-white/40 truncate">
+                    {event.address || event.city}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* ================= 1. BROWSE BY CATEGORY ================= */}
@@ -293,29 +359,43 @@ export default function DiscoverPage() {
         </div>
 
         {/* Category Grid loaded from Database */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-3 gap-3">
-          {categories.map((cat) => (
-            <Link
-              key={cat.slug || cat.name}
-              href={`/events?category=${encodeURIComponent(cat.name)}`}
-              className="luma-card p-3 sm:p-3.5 flex items-center gap-3 group hover:border-white/20 hover:bg-white/[0.04] transition-all"
-            >
-              <img
-                src={cat.icon}
-                alt={cat.name}
-                className="w-10 h-10 object-contain rounded-lg flex-shrink-0 group-hover:scale-105 transition-transform"
-              />
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-bold text-white group-hover:text-blue-400 transition-colors truncate">
-                  {cat.name}
-                </div>
-                <div className="text-[11px] text-white/40 mt-0.5">
-                  {cat.count} Events
+        {loadingCategories ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="luma-card p-3.5 flex items-center gap-3">
+                <Skeleton className="w-10 h-10 rounded-lg bg-white/[0.07] flex-shrink-0" />
+                <div className="flex-1 space-y-1.5">
+                  <Skeleton className="h-3.5 w-20 bg-white/[0.08]" />
+                  <Skeleton className="h-3 w-14 bg-white/[0.05]" />
                 </div>
               </div>
-            </Link>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-3 gap-3">
+            {categories.map((cat) => (
+              <Link
+                key={cat.slug || cat.name}
+                href={`/events?category=${encodeURIComponent(cat.name)}`}
+                className="luma-card p-3 sm:p-3.5 flex items-center gap-3 group hover:border-white/20 hover:bg-white/[0.04] transition-all"
+              >
+                <img
+                  src={cat.icon}
+                  alt={cat.name}
+                  className="w-10 h-10 object-contain rounded-lg flex-shrink-0 group-hover:scale-105 transition-transform"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-white group-hover:text-blue-400 transition-colors truncate">
+                    {cat.name}
+                  </div>
+                  <div className="text-[11px] text-white/40 mt-0.5">
+                    {cat.count} Events
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* ================= 2. FEATURED CALENDARS ================= */}
@@ -327,77 +407,100 @@ export default function DiscoverPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-4">
-          {calendars.map((cal) => (
-            <Card
-              key={cal.slug}
-              className="p-5 flex flex-col justify-between space-y-4 group hover:border-white/20 transition-all bg-[#161b22]/70 backdrop-blur-md"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <Link
-                  href={`/calendar/${cal.slug}`}
-                  className="flex items-center gap-3 min-w-0"
-                >
-                  <div
-                    className="w-12 h-12 rounded-xl overflow-hidden ring-1 ring-white/10 flex-shrink-0 bg-white/[0.05]"
-                    style={{ borderTop: `2px solid ${cal.tintColor || '#3b82f6'}` }}
-                  >
-                    <img
-                      src={cal.avatarUrl || 'https://images.lumacdn.com/discovery/calgary-icon.png'}
-                      alt={cal.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-white group-hover:text-blue-400 transition-colors truncate">
-                      {cal.name}
-                    </h3>
-                    <div className="text-[11px] text-white/40 mt-0.5">
-                      {cal.subscriberCount?.toLocaleString() || '0'} followers
+        {loadingCalendars ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Card key={i} className="p-5 space-y-4 bg-[#161b22]/70">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 flex-1">
+                    <Skeleton className="w-12 h-12 rounded-xl bg-white/[0.07] flex-shrink-0" />
+                    <div className="space-y-1.5 flex-1">
+                      <Skeleton className="h-4 w-32 bg-white/[0.08]" />
+                      <Skeleton className="h-3 w-20 bg-white/[0.05]" />
                     </div>
                   </div>
-                </Link>
-
-                {/* Follow Button using shadcn Button */}
-                <Button
-                  size="sm"
-                  variant={following[cal.slug] ? 'outline' : 'default'}
-                  disabled={Boolean(followLoading[cal.slug])}
-                  onClick={() => toggleFollow(cal.slug)}
-                  className={`text-xs font-semibold gap-1.5 ${following[cal.slug]
-                    ? 'border-blue-500/40 text-blue-300 bg-blue-500/10 hover:bg-blue-500/20'
-                    : ''
-                    }`}
-                >
-                  {following[cal.slug] ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      Following
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-3.5 h-3.5" />
-                      Follow
-                    </>
-                  )}
-                </Button>
-              </div>
-
-              {/* Description */}
-              <p className="text-xs text-white/60 line-clamp-2 leading-relaxed whitespace-pre-line">
-                {cal.description}
-              </p>
-
-              <Link
-                href={`/calendar/${cal.slug}`}
-                className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors pt-2 border-t border-white/[0.05] flex items-center justify-between"
+                  <Skeleton className="h-8 w-20 rounded-full bg-white/[0.07]" />
+                </div>
+                <Skeleton className="h-3.5 w-full bg-white/[0.06]" />
+                <Skeleton className="h-3.5 w-2/3 bg-white/[0.05]" />
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-4">
+            {calendars.map((cal) => (
+              <Card
+                key={cal.slug}
+                className="p-5 flex flex-col justify-between space-y-4 group hover:border-white/20 transition-all bg-[#161b22]/70 backdrop-blur-md"
               >
-                <span>View Community Calendar</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-              </Link>
-            </Card>
-          ))}
-        </div>
+                <div className="flex items-start justify-between gap-3">
+                  <Link
+                    href={`/calendar/${cal.slug}`}
+                    onMouseEnter={() => prefetchCalendarBySlug(cal.slug)}
+                    onFocus={() => prefetchCalendarBySlug(cal.slug)}
+                    className="flex items-center gap-3 min-w-0"
+                  >
+                    <div
+                      className="w-12 h-12 rounded-xl overflow-hidden ring-1 ring-white/10 flex-shrink-0 bg-white/[0.05]"
+                      style={{ borderTop: `2px solid ${cal.tintColor || '#3b82f6'}` }}
+                    >
+                      <img
+                        src={cal.avatarUrl || 'https://images.lumacdn.com/discovery/calgary-icon.png'}
+                        alt={cal.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-white group-hover:text-blue-400 transition-colors truncate">
+                        {cal.name}
+                      </h3>
+                      <div className="text-[11px] text-white/40 mt-0.5">
+                        {cal.subscriberCount?.toLocaleString() || '0'} followers
+                      </div>
+                    </div>
+                  </Link>
+
+                  {/* Follow Button using shadcn Button */}
+                  <Button
+                    size="sm"
+                    variant={following[cal.slug] ? 'outline' : 'default'}
+                    disabled={Boolean(followLoading[cal.slug])}
+                    onClick={() => toggleFollow(cal.slug)}
+                    className={`text-xs font-semibold gap-1.5 ${following[cal.slug]
+                      ? 'border-blue-500/40 text-blue-300 bg-blue-500/10 hover:bg-blue-500/20'
+                      : ''
+                      }`}
+                  >
+                    {following[cal.slug] ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Following
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" />
+                        Follow
+                      </>
+                    )}
+                  </Button>
+                </div>
+
+                {/* Description */}
+                <p className="text-xs text-white/60 line-clamp-2 leading-relaxed whitespace-pre-line">
+                  {cal.description}
+                </p>
+
+                <Link
+                  href={`/calendar/${cal.slug}`}
+                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 transition-colors pt-2 border-t border-white/[0.05] flex items-center justify-between"
+                >
+                  <span>View Community Calendar</span>
+                  <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
+                </Link>
+              </Card>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* ================= 3. EXPLORE LOCAL EVENTS ================= */}
@@ -414,10 +517,24 @@ export default function DiscoverPage() {
           </span>
         </div>
 
-        {cities.length === 0 ? (
-          <div className="py-12 text-center text-slate-400 dark:text-white/40 text-xs">
-            <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-            Loading local cities from database...
+        {loadingCities || cities.length === 0 ? (
+          <div className="space-y-4">
+            <div className="flex gap-2">
+              <Skeleton className="h-9 w-28 rounded-lg bg-white/[0.07]" />
+              <Skeleton className="h-9 w-24 rounded-lg bg-white/[0.06]" />
+              <Skeleton className="h-9 w-28 rounded-lg bg-white/[0.06]" />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="luma-card p-3.5 flex items-center gap-3">
+                  <Skeleton className="w-9 h-9 rounded-full bg-white/[0.07] flex-shrink-0" />
+                  <div className="space-y-1.5 flex-1">
+                    <Skeleton className="h-3.5 w-20 bg-white/[0.08]" />
+                    <Skeleton className="h-3 w-12 bg-white/[0.05]" />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
           /* Shadcn Tabs by Continent */

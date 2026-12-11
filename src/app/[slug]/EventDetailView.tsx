@@ -1168,7 +1168,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
               Discover
             </Link>
             <a
-              href="mailto:support@helio.events"
+              href={`mailto:${process.env.SUPPORT_EMAIL}`}
               className="hover:text-white transition-colors"
             >
               Help
@@ -1196,7 +1196,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
               𝕏
             </a>
             <a
-              href="mailto:hello@helio.events"
+              href={`mailto:${process.env.SUPPORT_EMAIL}`}
               className="hover:text-white transition-colors text-xs"
               title="Contact"
             >

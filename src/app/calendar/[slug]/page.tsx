@@ -1,5 +1,6 @@
 'use client';
 
+import { CalendarPageSkeleton } from '@/components/PageSkeletons';
 import TimelineSection from '@/components/TimelineSection';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -7,6 +8,8 @@ import {
   EventItem,
   fetchCalendarBySlug,
   fetchFollowedCalendarSlugs,
+  getCachedCalendarBySlug,
+  getCachedFollowedCalendarSlugs,
   toggleFollowCalendar,
   updateCalendar,
 } from '@/lib/api';
@@ -46,9 +49,12 @@ export default function CalendarPage() {
 
   const [calendar, setCalendar] = useState<
     (Calendar & { events: EventItem[]; owner: any }) | null
-  >(null);
-  const [loading, setLoading] = useState(true);
-  const [following, setFollowing] = useState(false);
+  >(() => (slug ? getCachedCalendarBySlug(slug) : null));
+  const [loading, setLoading] = useState(() => !(slug && getCachedCalendarBySlug(slug)));
+  const [following, setFollowing] = useState(() => {
+    const slugs = getCachedFollowedCalendarSlugs();
+    return Boolean(slug && slugs?.includes(slug));
+  });
   const [followLoading, setFollowLoading] = useState(false);
   const [timeframe, setTimeframe] = useState<'upcoming' | 'past'>('upcoming');
 
@@ -67,7 +73,13 @@ export default function CalendarPage() {
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
+    const cached = getCachedCalendarBySlug(slug);
+    if (cached) {
+      setCalendar(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     fetchCalendarBySlug(slug)
       .then((data) => {
         setCalendar(data);
@@ -189,12 +201,7 @@ export default function CalendarPage() {
   };
 
   if (loading) {
-    return (
-      <div className="py-32 text-center space-y-4">
-        <div className="w-10 h-10 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="text-sm text-white/50">Loading calendar...</p>
-      </div>
-    );
+    return <CalendarPageSkeleton />;
   }
 
   if (!calendar) {

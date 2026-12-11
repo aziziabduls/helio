@@ -20,6 +20,194 @@ const shouldFallbackToMock = () => {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const DEFAULT_CACHE_TTL_MS = 60_000;
+const SHORT_CACHE_TTL_MS = 25_000;
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+
+const DATA_CACHE = new Map<string, CacheEntry<unknown>>();
+const IN_FLIGHT = new Map<string, Promise<unknown>>();
+
+function isBrowser(): boolean {
+  return typeof window !== 'undefined';
+}
+
+function peekCache<T>(key: string): T | null {
+  if (!isBrowser()) return null;
+  const entry = DATA_CACHE.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    DATA_CACHE.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setCache<T>(key: string, data: T, ttlMs = DEFAULT_CACHE_TTL_MS): void {
+  if (!isBrowser()) return;
+  DATA_CACHE.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+function withCache<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  ttlMs = DEFAULT_CACHE_TTL_MS
+): Promise<T> {
+  if (!isBrowser()) return fetcher();
+
+  const cached = peekCache<T>(key);
+  if (cached !== null) return Promise.resolve(cached);
+
+  const pending = IN_FLIGHT.get(key) as Promise<T> | undefined;
+  if (pending) return pending;
+
+  const promise = fetcher()
+    .then((data) => {
+      setCache(key, data, ttlMs);
+      return data;
+    })
+    .finally(() => {
+      IN_FLIGHT.delete(key);
+    });
+
+  IN_FLIGHT.set(key, promise);
+  return promise;
+}
+
+function invalidateCacheByPrefix(...prefixes: string[]): void {
+  if (!isBrowser()) return;
+  for (const key of Array.from(DATA_CACHE.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      DATA_CACHE.delete(key);
+    }
+  }
+  for (const key of Array.from(IN_FLIGHT.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      IN_FLIGHT.delete(key);
+    }
+  }
+}
+
+export function clearAllApiCache(): void {
+  DATA_CACHE.clear();
+  IN_FLIGHT.clear();
+}
+
+export function clearAuthCaches(): void {
+  invalidateCacheByPrefix('me', 'followedCalendars', 'guests:', 'user:');
+}
+
+export interface FetchEventsParams {
+  timeframe?: string;
+  category?: string;
+  city?: string;
+  calendarSlug?: string;
+  search?: string;
+  page?: number;
+  perPage?: number;
+}
+
+export function getEventsCacheKey(params?: FetchEventsParams): string {
+  return `events:${JSON.stringify({
+    timeframe: params?.timeframe || '',
+    category: params?.category || '',
+    city: params?.city || '',
+    calendarSlug: params?.calendarSlug || '',
+    search: params?.search || '',
+    page: params?.page || 0,
+    perPage: params?.perPage || 0,
+  })}`;
+}
+
+export function getCachedEvents(params?: FetchEventsParams): EventItem[] | null {
+  return peekCache<EventItem[]>(getEventsCacheKey(params));
+}
+
+export function getCachedEventBySlug(slug: string): EventItem | null {
+  return peekCache<EventItem>(`event:${slug}`);
+}
+
+export function getCachedCalendars(): Calendar[] | null {
+  return peekCache<Calendar[]>('calendars');
+}
+
+export function getCachedCalendarBySlug(
+  slug: string
+): (Calendar & { events: EventItem[]; owner: Host }) | null {
+  return peekCache<Calendar & { events: EventItem[]; owner: Host }>(`calendar:${slug}`);
+}
+
+export function getCachedCategories(): CategoryItem[] | null {
+  return peekCache<CategoryItem[]>('categories');
+}
+
+export function getCachedCities(): CityItem[] | null {
+  return peekCache<CityItem[]>('cities');
+}
+
+export function getCachedFollowedCalendarSlugs(): string[] | null {
+  return peekCache<string[]>('followedCalendars');
+}
+
+export function getCachedGuests(eventId: string): Registration[] | null {
+  return peekCache<Registration[]>(`guests:${eventId}`);
+}
+
+export function getCachedUserByUsername(username: string): UserProfile | null {
+  return peekCache<UserProfile>(`user:${username}`);
+}
+
+export function prefetchEvents(params?: FetchEventsParams): void {
+  if (!isBrowser()) return;
+  void fetchEvents(params).catch(() => {});
+}
+
+export function prefetchEventBySlug(slug: string): void {
+  if (!isBrowser() || !slug) return;
+  void fetchEventBySlug(slug).catch(() => {});
+}
+
+export function prefetchCalendars(): void {
+  if (!isBrowser()) return;
+  void fetchCalendars().catch(() => {});
+}
+
+export function prefetchCalendarBySlug(slug: string): void {
+  if (!isBrowser() || !slug) return;
+  void fetchCalendarBySlug(slug).catch(() => {});
+}
+
+export function prefetchCategories(): void {
+  if (!isBrowser()) return;
+  void fetchCategories().catch(() => {});
+}
+
+export function prefetchCities(): void {
+  if (!isBrowser()) return;
+  void fetchCities().catch(() => {});
+}
+
+export function prefetchGuests(eventId: string): void {
+  if (!isBrowser() || !eventId) return;
+  void fetchGuests(eventId).catch(() => {});
+}
+
+export function prefetchUserByUsername(username: string): void {
+  if (!isBrowser() || !username) return;
+  void fetchUserByUsername(username).catch(() => {});
+}
+
+export function prefetchDiscoverData(): void {
+  if (!isBrowser()) return;
+  prefetchCategories();
+  prefetchCalendars();
+  prefetchCities();
+  prefetchEvents({ timeframe: 'all' });
+}
+
 export interface Host {
   id: string;
   name: string;
@@ -335,105 +523,111 @@ async function ensureProfileForUser(user: User, preferredName?: string): Promise
   return created;
 }
 
-export async function fetchEvents(params?: {
-  timeframe?: string;
-  category?: string;
-  city?: string;
-  calendarSlug?: string;
-  search?: string;
-  page?: number;
-  perPage?: number;
-}): Promise<EventItem[]> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      let query = supabase.from('helio_events').select(EVENT_SELECT);
+export async function fetchEvents(params?: FetchEventsParams): Promise<EventItem[]> {
+  return withCache(getEventsCacheKey(params), async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        let query = supabase.from('helio_events').select(EVENT_SELECT);
 
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const todayIso = today.toISOString();
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayIso = today.toISOString();
 
-      if (params?.timeframe === 'past') {
-        query = query.lt('start_at', todayIso).order('start_at', { ascending: false });
-      } else if (params?.timeframe === 'upcoming') {
-        query = query.gte('start_at', todayIso).order('start_at', { ascending: true });
-      } else {
-        query = query.order('start_at', { ascending: true });
-      }
-
-      if (params?.city) {
-        query = query.ilike('city', params.city);
-      }
-
-      if (params?.calendarSlug) {
-        const { data: cal } = await supabase
-          .from('helio_calendars')
-          .select('id')
-          .eq('slug', params.calendarSlug)
-          .maybeSingle();
-        if (!cal) return [];
-        query = query.eq('calendar_id', cal.id);
-      }
-
-      if (params?.search) {
-        const q = params.search.replace(/[,%()]/g, ' ').trim();
-        if (q) {
-          query = query.or(`name.ilike.%${q}%,description.ilike.%${q}%,city.ilike.%${q}%`);
+        if (params?.timeframe === 'past') {
+          query = query.lt('start_at', todayIso).order('start_at', { ascending: false });
+        } else if (params?.timeframe === 'upcoming') {
+          query = query.gte('start_at', todayIso).order('start_at', { ascending: true });
+        } else {
+          query = query.order('start_at', { ascending: true });
         }
+
+        if (params?.city) {
+          query = query.ilike('city', params.city);
+        }
+
+        if (params?.calendarSlug) {
+          const { data: cal } = await supabase
+            .from('helio_calendars')
+            .select('id')
+            .eq('slug', params.calendarSlug)
+            .maybeSingle();
+          if (!cal) return [];
+          query = query.eq('calendar_id', cal.id);
+        }
+
+        if (params?.search) {
+          const q = params.search.replace(/[,%()]/g, ' ').trim();
+          if (q) {
+            query = query.or(`name.ilike.%${q}%,description.ilike.%${q}%,city.ilike.%${q}%`);
+          }
+        }
+
+        if (params?.page && params?.perPage) {
+          const from = (params.page - 1) * params.perPage;
+          const to = from + params.perPage - 1;
+          query = query.range(from, to);
+        }
+
+        const { data, error } = await query;
+        if (error) throw new Error(error.message);
+
+        let events = (data || []).map(mapEventRow);
+
+        if (params?.category) {
+          const cat = params.category.toLowerCase().replace('#', '');
+          events = events.filter((e) => {
+            const cats = Array.isArray(e.category) ? e.category : [e.category];
+            return cats.some((c) => c.toLowerCase().replace('#', '').includes(cat));
+          });
+        }
+
+        for (const evt of events) {
+          setCache(`event:${evt.slug}`, evt);
+          setCache(`event:${evt.id}`, evt);
+        }
+
+        return events;
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn('[Helio Supabase] Falling back to mock events:', err);
       }
-
-      if (params?.page && params?.perPage) {
-        const from = (params.page - 1) * params.perPage;
-        const to = from + params.perPage - 1;
-        query = query.range(from, to);
-      }
-
-      const { data, error } = await query;
-      if (error) throw new Error(error.message);
-
-      let events = (data || []).map(mapEventRow);
-
-      if (params?.category) {
-        const cat = params.category.toLowerCase().replace('#', '');
-        events = events.filter((e) => {
-          const cats = Array.isArray(e.category) ? e.category : [e.category];
-          return cats.some((c) => c.toLowerCase().replace('#', '').includes(cat));
-        });
-      }
-
-      return events;
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn('[Helio Supabase] Falling back to mock events:', err);
     }
-  }
 
-  return filterMockEvents(params);
+    return filterMockEvents(params);
+  });
 }
 
 export async function fetchEventBySlug(slug: string): Promise<EventItem> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const filterCol = UUID_REGEX.test(slug) ? 'id' : 'slug';
-      const { data, error } = await supabase
-        .from('helio_events')
-        .select(EVENT_SELECT)
-        .eq(filterCol, slug)
-        .maybeSingle();
+  return withCache(`event:${slug}`, async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const filterCol = UUID_REGEX.test(slug) ? 'id' : 'slug';
+        const { data, error } = await supabase
+          .from('helio_events')
+          .select(EVENT_SELECT)
+          .eq(filterCol, slug)
+          .maybeSingle();
 
-      if (error) throw new Error(error.message);
-      if (data) return mapEventRow(data);
-      throw new Error('Event not found');
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn(`[Helio Supabase] Falling back to mock event for slug: ${slug}`);
+        if (error) throw new Error(error.message);
+        if (data) {
+          const mapped = mapEventRow(data);
+          setCache(`event:${mapped.slug}`, mapped);
+          setCache(`event:${mapped.id}`, mapped);
+          return mapped;
+        }
+        throw new Error('Event not found');
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn(`[Helio Supabase] Falling back to mock event for slug: ${slug}`);
+      }
     }
-  }
 
-  const mock = findMockEventBySlug(slug);
-  if (mock) return mock;
-  throw new Error('Event not found in seed data');
+    const mock = findMockEventBySlug(slug);
+    if (mock) return mock;
+    throw new Error('Event not found in seed data');
+  });
 }
 
 async function resolveCalendarId(data: any): Promise<string | null> {
@@ -537,6 +731,7 @@ export async function createEvent(data: any): Promise<EventItem> {
         if (merchErr) throw new Error(merchErr.message);
       }
 
+      invalidateCacheByPrefix('events:', 'event:', 'calendar:', 'categories', 'cities', 'me', 'user:');
       return await fetchEventBySlug(inserted.slug);
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -596,6 +791,7 @@ export async function updateEvent(slugOrId: string, data: any): Promise<EventIte
       const { error } = await supabase.from('helio_events').update(patch).eq(filterCol, slugOrId);
       if (error) throw new Error(error.message);
 
+      invalidateCacheByPrefix('events:', 'event:', 'calendar:', 'categories', 'cities', 'me', 'user:');
       return await fetchEventBySlug(slugOrId);
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -710,6 +906,7 @@ export async function registerForEvent(
       };
 
       await notifyTicketEmail(registration, false);
+      invalidateCacheByPrefix('events:', 'event:', 'guests:', 'me');
 
       return registration;
     } catch (err) {
@@ -732,63 +929,72 @@ export async function registerForEvent(
 }
 
 export async function fetchCalendars(): Promise<Calendar[]> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const { data, error } = await supabase
-        .from('helio_calendars')
-        .select('*, owner:helio_profiles!owner_profile_id(*)')
-        .order('subscriber_count', { ascending: false });
+  return withCache('calendars', async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase
+          .from('helio_calendars')
+          .select('*, owner:helio_profiles!owner_profile_id(*)')
+          .order('subscriber_count', { ascending: false });
 
-      if (error) throw new Error(error.message);
-      return (data || []).map(mapCalendarRow);
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn('[Helio Supabase] Falling back to mock calendars:', err);
+        if (error) throw new Error(error.message);
+        return (data || []).map(mapCalendarRow);
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn('[Helio Supabase] Falling back to mock calendars:', err);
+      }
     }
-  }
-  return MOCK_CALENDARS;
+    return MOCK_CALENDARS;
+  });
 }
 
 export async function fetchCalendarBySlug(
   slug: string
 ): Promise<Calendar & { events: EventItem[]; owner: Host }> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const filterCol = UUID_REGEX.test(slug) ? 'id' : 'slug';
-      const { data: calRow, error } = await supabase
-        .from('helio_calendars')
-        .select('*, owner:helio_profiles!owner_profile_id(*)')
-        .eq(filterCol, slug)
-        .maybeSingle();
+  return withCache(`calendar:${slug}`, async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const filterCol = UUID_REGEX.test(slug) ? 'id' : 'slug';
+        const { data: calRow, error } = await supabase
+          .from('helio_calendars')
+          .select('*, owner:helio_profiles!owner_profile_id(*)')
+          .eq(filterCol, slug)
+          .maybeSingle();
 
-      if (error) throw new Error(error.message);
-      if (!calRow) throw new Error('Calendar not found');
+        if (error) throw new Error(error.message);
+        if (!calRow) throw new Error('Calendar not found');
 
-      const { data: eventRows, error: evtErr } = await supabase
-        .from('helio_events')
-        .select(EVENT_SELECT)
-        .eq('calendar_id', calRow.id)
-        .order('start_at', { ascending: true });
+        const { data: eventRows, error: evtErr } = await supabase
+          .from('helio_events')
+          .select(EVENT_SELECT)
+          .eq('calendar_id', calRow.id)
+          .order('start_at', { ascending: true });
 
-      if (evtErr) throw new Error(evtErr.message);
+        if (evtErr) throw new Error(evtErr.message);
 
-      const mapped = mapCalendarRow(calRow);
-      return {
-        ...mapped,
-        owner: mapped.owner || DEFAULT_HOST,
-        events: (eventRows || []).map(mapEventRow),
-      };
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn(`[Helio Supabase] Falling back to mock calendar: ${slug}`);
+        const mapped = mapCalendarRow(calRow);
+        const events = (eventRows || []).map(mapEventRow);
+        for (const evt of events) {
+          setCache(`event:${evt.slug}`, evt);
+          setCache(`event:${evt.id}`, evt);
+        }
+        return {
+          ...mapped,
+          owner: mapped.owner || DEFAULT_HOST,
+          events,
+        };
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn(`[Helio Supabase] Falling back to mock calendar: ${slug}`);
+      }
     }
-  }
 
-  const mock = findMockCalendarBySlug(slug);
-  if (mock) return mock;
-  throw new Error('Calendar not found in seed data');
+    const mock = findMockCalendarBySlug(slug);
+    if (mock) return mock;
+    throw new Error('Calendar not found in seed data');
+  });
 }
 
 export async function createCalendar(payload: {
@@ -830,6 +1036,7 @@ export async function createCalendar(payload: {
         .single();
 
       if (error) throw new Error(error.message);
+      invalidateCacheByPrefix('calendars', 'me', 'user:');
       return mapCalendarRow(data);
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -852,27 +1059,33 @@ export async function createCalendar(payload: {
 }
 
 export async function fetchFollowedCalendarSlugs(): Promise<string[]> {
-  if (isForceMock()) return [];
-  try {
-    const supabase = getSupabaseClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return [];
+  return withCache(
+    'followedCalendars',
+    async () => {
+      if (isForceMock()) return [];
+      try {
+        const supabase = getSupabaseClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!user) return [];
 
-    const { data, error } = await supabase
-      .from('helio_calendar_follows')
-      .select('calendar:helio_calendars(slug)')
-      .eq('user_id', user.id);
+        const { data, error } = await supabase
+          .from('helio_calendar_follows')
+          .select('calendar:helio_calendars(slug)')
+          .eq('user_id', user.id);
 
-    if (error) throw new Error(error.message);
-    return (data || [])
-      .map((row: any) => row.calendar?.slug)
-      .filter((s: unknown): s is string => typeof s === 'string');
-  } catch (err) {
-    console.warn('[Helio Supabase] Failed to load followed calendars:', err);
-    return [];
-  }
+        if (error) throw new Error(error.message);
+        return (data || [])
+          .map((row: any) => row.calendar?.slug)
+          .filter((s: unknown): s is string => typeof s === 'string');
+      } catch (err) {
+        console.warn('[Helio Supabase] Failed to load followed calendars:', err);
+        return [];
+      }
+    },
+    SHORT_CACHE_TTL_MS
+  );
 }
 
 export async function toggleFollowCalendar(
@@ -918,6 +1131,7 @@ export async function toggleFollowCalendar(
       .delete()
       .eq('id', existing.id);
     if (delErr) throw new Error(delErr.message);
+    invalidateCacheByPrefix('calendars', 'calendar:', 'followedCalendars', 'me');
     return {
       following: false,
       subscriberCount: Math.max(0, (cal.subscriber_count ?? 1) - 1),
@@ -929,6 +1143,7 @@ export async function toggleFollowCalendar(
     user_id: user.id,
   });
   if (insErr) throw new Error(insErr.message);
+  invalidateCacheByPrefix('calendars', 'calendar:', 'followedCalendars', 'me');
 
   return {
     following: true,
@@ -966,6 +1181,7 @@ export async function updateCalendar(
         .single();
 
       if (error) throw new Error(error.message);
+      invalidateCacheByPrefix('calendars', 'calendar:', 'events:', 'event:', 'me', 'user:');
       return mapCalendarRow(data);
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -981,99 +1197,109 @@ export async function updateCalendar(
 }
 
 export async function fetchCategories(): Promise<CategoryItem[]> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const { data, error } = await supabase.from('helio_events').select('categories');
-      if (error) throw new Error(error.message);
+  return withCache('categories', async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase.from('helio_events').select('categories');
+        if (error) throw new Error(error.message);
 
-      const counts = new Map<string, number>();
-      for (const row of data || []) {
-        const cats: string[] = Array.isArray(row.categories) ? row.categories : [];
-        for (const c of cats) {
-          const normalized = c.toLowerCase().replace('#', '').trim();
-          counts.set(normalized, (counts.get(normalized) || 0) + 1);
+        const counts = new Map<string, number>();
+        for (const row of data || []) {
+          const cats: string[] = Array.isArray(row.categories) ? row.categories : [];
+          for (const c of cats) {
+            const normalized = c.toLowerCase().replace('#', '').trim();
+            counts.set(normalized, (counts.get(normalized) || 0) + 1);
+          }
         }
-      }
 
-      return MOCK_CATEGORIES.map((cat) => {
-        const key = (cat.slug || cat.name).toLowerCase();
-        const liveCount = counts.get(cat.name.toLowerCase()) ?? counts.get(key);
-        return {
-          ...cat,
-          count: liveCount !== undefined ? liveCount : cat.count,
-        };
-      });
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn('[Helio Supabase] Falling back to mock categories:', err);
+        return MOCK_CATEGORIES.map((cat) => {
+          const key = (cat.slug || cat.name).toLowerCase();
+          const liveCount = counts.get(cat.name.toLowerCase()) ?? counts.get(key);
+          return {
+            ...cat,
+            count: liveCount !== undefined ? liveCount : cat.count,
+          };
+        });
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn('[Helio Supabase] Falling back to mock categories:', err);
+      }
     }
-  }
-  return MOCK_CATEGORIES;
+    return MOCK_CATEGORIES;
+  });
 }
 
 export async function fetchCities(): Promise<CityItem[]> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const { data, error } = await supabase.from('helio_events').select('city');
-      if (error) throw new Error(error.message);
+  return withCache('cities', async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const { data, error } = await supabase.from('helio_events').select('city');
+        if (error) throw new Error(error.message);
 
-      const counts = new Map<string, number>();
-      for (const row of data || []) {
-        if (row.city) {
-          const key = row.city.toLowerCase().trim();
-          counts.set(key, (counts.get(key) || 0) + 1);
+        const counts = new Map<string, number>();
+        for (const row of data || []) {
+          if (row.city) {
+            const key = row.city.toLowerCase().trim();
+            counts.set(key, (counts.get(key) || 0) + 1);
+          }
         }
-      }
 
-      return MOCK_CITIES.map((city) => ({
-        ...city,
-        count: counts.get(city.name.toLowerCase()) ?? city.count,
-      }));
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn('[Helio Supabase] Falling back to mock cities:', err);
+        return MOCK_CITIES.map((city) => ({
+          ...city,
+          count: counts.get(city.name.toLowerCase()) ?? city.count,
+        }));
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn('[Helio Supabase] Falling back to mock cities:', err);
+      }
     }
-  }
-  return MOCK_CITIES;
+    return MOCK_CITIES;
+  });
 }
 
 export async function fetchGuests(eventId: string): Promise<Registration[]> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      let resolvedEventId = eventId;
-      if (!UUID_REGEX.test(eventId)) {
-        const event = await fetchEventBySlug(eventId);
-        resolvedEventId = event.id;
+  return withCache(
+    `guests:${eventId}`,
+    async () => {
+      if (!isForceMock()) {
+        try {
+          const supabase = getSupabaseClient();
+          let resolvedEventId = eventId;
+          if (!UUID_REGEX.test(eventId)) {
+            const event = await fetchEventBySlug(eventId);
+            resolvedEventId = event.id;
+          }
+
+          const { data, error } = await supabase
+            .from('helio_registrations')
+            .select('*, ticket:helio_tickets(*), profile:helio_profiles!profile_id(*)')
+            .eq('event_id', resolvedEventId)
+            .order('created_at', { ascending: false });
+
+          if (error) throw new Error(error.message);
+          return (data || []).map(mapRegistrationRow);
+        } catch (err) {
+          if (!shouldFallbackToMock()) throw err;
+        }
       }
 
-      const { data, error } = await supabase
-        .from('helio_registrations')
-        .select('*, ticket:helio_tickets(*), profile:helio_profiles!profile_id(*)')
-        .eq('event_id', resolvedEventId)
-        .order('created_at', { ascending: false });
-
-      if (error) throw new Error(error.message);
-      return (data || []).map(mapRegistrationRow);
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-    }
-  }
-
-  const event = findMockEventBySlug(eventId);
-  return (
-    event?.registrations?.map((r, i) => ({
-      id: r.id,
-      eventId: event.id,
-      name: r.name,
-      email: `${r.name.toLowerCase().replace(/\s+/g, '.')}@example.com`,
-      status: 'APPROVED' as const,
-      ticketKey: `seed-ticket-${i}`,
-      createdAt: new Date().toISOString(),
-      user: r.user,
-    })) || []
+      const event = findMockEventBySlug(eventId);
+      return (
+        event?.registrations?.map((r, i) => ({
+          id: r.id,
+          eventId: event.id,
+          name: r.name,
+          email: `${r.name.toLowerCase().replace(/\s+/g, '.')}@example.com`,
+          status: 'APPROVED' as const,
+          ticketKey: `seed-ticket-${i}`,
+          createdAt: new Date().toISOString(),
+          user: r.user,
+        })) || []
+      );
+    },
+    SHORT_CACHE_TTL_MS
   );
 }
 
@@ -1100,6 +1326,7 @@ export async function updateRegistrationStatus(id: string, status: string): Prom
       if (updated.status === 'APPROVED' || updated.status === 'REJECTED') {
         await notifyTicketEmail(updated, true);
       }
+      invalidateCacheByPrefix('guests:', 'events:', 'event:', 'me');
       return updated;
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -1127,6 +1354,7 @@ export async function deleteRegistration(id: string): Promise<void> {
         .eq('id', id);
 
       if (error) throw new Error(error.message);
+      invalidateCacheByPrefix('guests:', 'events:', 'event:', 'me');
       return;
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -1196,14 +1424,36 @@ export async function loginUser(payload: {
   if (!isForceMock()) {
     try {
       const supabase = getSupabaseClient();
+      const identifier = payload.email.trim();
+      let loginEmail = identifier;
+
+      if (!identifier.includes('@')) {
+        const cleanUsername = identifier.replace(/^@+/, '').toLowerCase();
+        if (!cleanUsername) {
+          throw new Error('Masukkan email atau username Anda.');
+        }
+
+        const { data: matchedProfile, error: lookupErr } = await supabase
+          .from('helio_profiles')
+          .select('email, user_id')
+          .ilike('username', cleanUsername)
+          .maybeSingle();
+
+        if (lookupErr) throw new Error(lookupErr.message);
+        if (!matchedProfile?.email || !matchedProfile?.user_id) {
+          throw new Error('Username atau password salah.');
+        }
+        loginEmail = matchedProfile.email;
+      }
+
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: payload.email,
+        email: loginEmail,
         password: payload.password || '',
       });
 
       if (error) throw new Error(error.message);
       if (!data.user || !data.session) {
-        throw new Error('Gagal login. Pastikan email dan password benar.');
+        throw new Error('Gagal login. Pastikan email/username dan password benar.');
       }
 
       const profileRow = await ensureProfileForUser(data.user);
@@ -1220,20 +1470,26 @@ export async function loginUser(payload: {
   return { user: mockUser, token: 'helio-mock-token-offline' };
 }
 
+export interface SignupResult {
+  user: UserProfile | null;
+  token: string | null;
+  requiresOtp: boolean;
+}
+
 export async function signupUser(payload: {
   name: string;
   email: string;
   password?: string;
-}): Promise<{ user: UserProfile; token: string }> {
+}): Promise<SignupResult> {
   if (!isForceMock()) {
     try {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase.auth.signUp({
-        email: payload.email,
+        email: payload.email.trim(),
         password: payload.password || '',
         options: {
           data: {
-            full_name: payload.name,
+            full_name: payload.name.trim(),
           },
         },
       });
@@ -1241,13 +1497,17 @@ export async function signupUser(payload: {
       if (error) throw new Error(error.message);
       if (!data.user) throw new Error('Gagal mendaftarkan akun.');
 
+      if (data.user.identities && data.user.identities.length === 0) {
+        throw new Error('Email ini sudah terdaftar. Silakan Sign In atau gunakan Forgot Password.');
+      }
+
       if (!data.session) {
-        throw new Error('Akun berhasil dibuat! Silakan cek email Anda untuk konfirmasi sebelum login.');
+        return { user: null, token: null, requiresOtp: true };
       }
 
       const profileRow = await ensureProfileForUser(data.user, payload.name);
       const user = await buildUserProfile(profileRow, data.user.id);
-      return { user, token: data.session.access_token };
+      return { user, token: data.session.access_token, requiresOtp: false };
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
       console.warn('[Helio Supabase] Falling back to mock signup:', err);
@@ -1257,30 +1517,139 @@ export async function signupUser(payload: {
   const mockUser = getMockUser();
   mockUser.name = payload.name;
   mockUser.email = payload.email;
-  return { user: mockUser, token: 'helio-mock-token-offline' };
+  return { user: mockUser, token: 'helio-mock-token-offline', requiresOtp: false };
+}
+
+export async function verifySignupOtp(payload: {
+  email: string;
+  token: string;
+  name?: string;
+}): Promise<{ user: UserProfile; token: string }> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: payload.email.trim(),
+    token: payload.token.trim(),
+    type: 'signup',
+  });
+
+  if (error) throw new Error(error.message);
+  if (!data.user || !data.session) {
+    throw new Error('Kode OTP tidak valid atau sudah kedaluwarsa.');
+  }
+
+  const profileRow = await ensureProfileForUser(data.user, payload.name);
+  const user = await buildUserProfile(profileRow, data.user.id);
+  return { user, token: data.session.access_token };
+}
+
+export async function resendSignupOtp(email: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: email.trim(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function sendForgotPasswordOtp(email: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+  if (error) throw new Error(error.message);
+}
+
+export async function verifyForgotPasswordOtp(payload: {
+  email: string;
+  token: string;
+}): Promise<{ user: UserProfile; token: string }> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: payload.email.trim(),
+    token: payload.token.trim(),
+    type: 'recovery',
+  });
+
+  if (error) throw new Error(error.message);
+  if (!data.user || !data.session) {
+    throw new Error('Kode OTP reset password tidak valid atau sudah kedaluwarsa.');
+  }
+
+  const profileRow = await ensureProfileForUser(data.user);
+  const user = await buildUserProfile(profileRow, data.user.id);
+  return { user, token: data.session.access_token };
+}
+
+export async function updateUserPassword(newPassword: string): Promise<void> {
+  if (newPassword.length < 6) {
+    throw new Error('Password baru minimal 6 karakter.');
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw new Error(error.message);
+}
+
+export async function changeUserPassword(payload: {
+  email: string;
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  if (payload.newPassword.length < 6) {
+    throw new Error('Password baru minimal 6 karakter.');
+  }
+  const supabase = getSupabaseClient();
+  const { error: signInErr } = await supabase.auth.signInWithPassword({
+    email: payload.email.trim(),
+    password: payload.currentPassword,
+  });
+  if (signInErr) {
+    throw new Error('Password saat ini salah.');
+  }
+  await updateUserPassword(payload.newPassword);
+}
+
+export async function deleteOwnAccount(): Promise<void> {
+  if (isForceMock()) return;
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('helio_delete_own_account');
+  if (error) throw new Error(error.message);
+  try {
+    await supabase.auth.signOut({ scope: 'local' });
+  } catch {
+    // Session was already removed server-side.
+  }
+  clearAllApiCache();
 }
 
 export async function fetchMe(_token?: string): Promise<UserProfile> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
+  return withCache(
+    'me',
+    async () => {
+      if (!isForceMock()) {
+        try {
+          const supabase = getSupabaseClient();
+          const {
+            data: { user },
+            error,
+          } = await supabase.auth.getUser();
 
-      if (error || !user) {
-        throw new Error('Not authenticated');
+          if (error || !user) {
+            throw new Error('Not authenticated');
+          }
+
+          const profileRow = await ensureProfileForUser(user);
+          const profile = await buildUserProfile(profileRow, user.id);
+          return {
+            ...profile,
+            email: profile.email || user.email || undefined,
+          };
+        } catch (err) {
+          if (!shouldFallbackToMock()) throw err;
+        }
       }
 
-      const profileRow = await ensureProfileForUser(user);
-      return await buildUserProfile(profileRow, user.id);
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-    }
-  }
-
-  return getMockUser();
+      return getMockUser();
+    },
+    SHORT_CACHE_TTL_MS
+  );
 }
 
 export async function updateProfile(
@@ -1304,7 +1673,27 @@ export async function updateProfile(
       const patch: Record<string, any> = { updated_at: new Date().toISOString() };
       if (payload.name !== undefined) patch.name = payload.name;
       if (payload.bio !== undefined) patch.bio = payload.bio;
-      if (payload.username !== undefined) patch.username = payload.username;
+      if (payload.username !== undefined) {
+        const cleanUsername = payload.username.trim().replace(/^@+/, '').toLowerCase();
+        if (!/^[a-z0-9_-]{3,30}$/.test(cleanUsername)) {
+          throw new Error(
+            'Username harus 3-30 karakter (huruf kecil, angka, underscore, atau tanda hubung).'
+          );
+        }
+
+        const { data: existingProfile, error: checkErr } = await supabase
+          .from('helio_profiles')
+          .select('id, user_id')
+          .ilike('username', cleanUsername)
+          .maybeSingle();
+
+        if (checkErr) throw new Error(checkErr.message);
+        if (existingProfile && existingProfile.user_id !== user.id) {
+          throw new Error('Username sudah dipakai orang lain. Pilih username lain.');
+        }
+
+        patch.username = cleanUsername;
+      }
       if (payload.avatarUrl !== undefined) patch.avatar_url = payload.avatarUrl;
       if (payload.website !== undefined) patch.website = payload.website;
       if (payload.twitterHandle !== undefined) patch.twitter_handle = payload.twitterHandle;
@@ -1317,7 +1706,13 @@ export async function updateProfile(
         .select('*')
         .single();
 
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.code === '23505') {
+          throw new Error('Username sudah dipakai orang lain. Pilih username lain.');
+        }
+        throw new Error(error.message);
+      }
+      invalidateCacheByPrefix('me', 'user:', 'events:', 'event:', 'calendars', 'calendar:');
       return await buildUserProfile(updated, user.id);
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
@@ -1330,25 +1725,27 @@ export async function updateProfile(
 }
 
 export async function fetchUserByUsername(username: string): Promise<UserProfile> {
-  if (!isForceMock()) {
-    try {
-      const supabase = getSupabaseClient();
-      const filterCol = UUID_REGEX.test(username) ? 'id' : 'username';
-      const { data: profileRow, error } = await supabase
-        .from('helio_profiles')
-        .select('*')
-        .eq(filterCol, username)
-        .maybeSingle();
+  return withCache(`user:${username}`, async () => {
+    if (!isForceMock()) {
+      try {
+        const supabase = getSupabaseClient();
+        const filterCol = UUID_REGEX.test(username) ? 'id' : 'username';
+        const { data: profileRow, error } = await supabase
+          .from('helio_profiles')
+          .select('*')
+          .eq(filterCol, username)
+          .maybeSingle();
 
-      if (error) throw new Error(error.message);
-      if (!profileRow) throw new Error('User not found');
+        if (error) throw new Error(error.message);
+        if (!profileRow) throw new Error('User not found');
 
-      return await buildUserProfile(profileRow, null);
-    } catch (err) {
-      if (!shouldFallbackToMock()) throw err;
-      console.warn(`[Helio Supabase] Falling back to mock user: ${username}`);
+        return await buildUserProfile(profileRow, null);
+      } catch (err) {
+        if (!shouldFallbackToMock()) throw err;
+        console.warn(`[Helio Supabase] Falling back to mock user: ${username}`);
+      }
     }
-  }
 
-  return getMockUser(username);
+    return getMockUser(username);
+  });
 }
