@@ -291,6 +291,7 @@ export interface EventItem {
   }[];
   _count?: {
     registrations: number;
+    approvedRegistrations?: number;
   };
 }
 
@@ -370,6 +371,11 @@ function mapProfileRow(row: any): Host {
   };
 }
 
+function normalizeFontId(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  return raw.replace(/:(light|dark)$/, '') || 'sans';
+}
+
 function mapCalendarRow(row: any): Calendar {
   return {
     id: row.id,
@@ -437,7 +443,7 @@ function mapEventRow(row: any): EventItem {
     maxCapacity: row.max_capacity ?? undefined,
     category: Array.isArray(row.categories) && row.categories.length > 0 ? row.categories : ['#Tech'],
     tintColor: row.tint_color ?? '#2e72e0',
-    font: row.font ?? undefined,
+    font: normalizeFontId(row.font),
     host: row.host ? mapProfileRow(row.host) : DEFAULT_HOST,
     calendar: row.calendar ? mapCalendarRow(row.calendar) : undefined,
     tickets: Array.isArray(row.tickets) ? row.tickets.map(mapTicketRow) : [],
@@ -613,6 +619,24 @@ export async function fetchEventBySlug(slug: string): Promise<EventItem> {
         if (error) throw new Error(error.message);
         if (data) {
           const mapped = mapEventRow(data);
+          try {
+            const { data: regRows, error: regErr } = await supabase
+              .from('helio_registrations')
+              .select('status')
+              .eq('event_id', data.id);
+
+            if (!regErr && Array.isArray(regRows) && (regRows.length > 0 || (data.attendee_count ?? 0) === 0)) {
+              const approvedCount = regRows.filter(
+                (r) => r.status === 'APPROVED' || r.status === 'CHECKED_IN'
+              ).length;
+              mapped._count = {
+                registrations: mapped._count?.registrations ?? 0,
+                approvedRegistrations: approvedCount,
+              };
+            }
+          } catch {
+            // Fall back to attendee_count on helio_events if registrations query is unavailable
+          }
           setCache(`event:${mapped.slug}`, mapped);
           setCache(`event:${mapped.id}`, mapped);
           return mapped;
@@ -692,7 +716,7 @@ export async function createEvent(data: any): Promise<EventItem> {
           max_capacity: data.maxCapacity ? Number(data.maxCapacity) : null,
           categories,
           tint_color: data.tintColor || '#2e72e0',
-          font: data.font ?? null,
+          font: normalizeFontId(data.font) ?? null,
           host_profile_id: profile.id,
           host_user_id: user.id,
           calendar_id: calendarId,
@@ -780,7 +804,9 @@ export async function updateEvent(slugOrId: string, data: any): Promise<EventIte
       if (data.requireApproval !== undefined) patch.require_approval = Boolean(data.requireApproval);
       if ('maxCapacity' in data) patch.max_capacity = data.maxCapacity ?? null;
       if (data.tintColor !== undefined) patch.tint_color = data.tintColor;
-      if (data.font !== undefined) patch.font = data.font;
+      if (data.font !== undefined) {
+        patch.font = normalizeFontId(data.font) ?? null;
+      }
       if (data.category !== undefined) {
         patch.categories = Array.isArray(data.category) ? data.category : [data.category];
       }

@@ -5,6 +5,7 @@ import { toast } from '@/components/ui/sonner';
 import { useAuth } from '@/context/AuthContext';
 import { EventItem, Ticket, fetchEventBySlug } from '@/lib/api';
 import { extractDominantColorFromImage } from '@/lib/colorExtractor';
+import { getFontClass, getPalette } from '@/lib/fonts';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -28,56 +29,6 @@ import { useEffect, useState } from 'react';
 
 interface EventDetailViewProps {
   initialEvent: EventItem;
-}
-
-function getPalette(hex?: string | null) {
-  const fallbackHex = '#0e1626';
-  const effectiveHex = hex && hex.startsWith('#') ? hex : fallbackHex;
-  let c = effectiveHex.replace('#', '');
-  if (c.length === 3) c = c.split('').map((x) => x + x).join('');
-  const r = parseInt(c.substring(0, 2), 16) / 255;
-  const g = parseInt(c.substring(2, 4), 16) / 255;
-  const b = parseInt(c.substring(4, 6), 16) / 255;
-  const max = Math.max(r, g, b),
-    min = Math.min(r, g, b);
-  let h = 0,
-    s = 0,
-    l = (max + min) / 2;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r:
-        h = (g - b) / d + (g < b ? 6 : 0);
-        break;
-      case g:
-        h = (b - r) / d + 2;
-        break;
-      case b:
-        h = (r - g) / d + 4;
-        break;
-    }
-    h /= 6;
-  }
-  const deg = Math.round(h * 360);
-  const sat = Math.round(s * 100);
-
-  // If hex is already a dark tone (l <= 0.20), use the exact hex directly
-  const isAlreadyDark = l <= 0.20;
-  const pageBg = isAlreadyDark ? effectiveHex : `hsl(${deg}, ${sat}%, 11%)`;
-  const cardLightness = isAlreadyDark ? Math.min(22, Math.round(l * 100) + 4) : 15;
-  const cardBg = `hsl(${deg}, ${Math.round(sat * 0.85)}%, ${cardLightness}%)`;
-  const squircleBg = `hsl(${deg}, ${Math.round(sat * 0.8)}%, ${Math.max(10, cardLightness - 2)}%)`;
-  const cardBorder = `hsla(${deg}, ${sat}%, 35%, 0.25)`;
-  const footerBorder = `hsla(${deg}, ${sat}%, 25%, 0.35)`;
-
-  return {
-    pageBg,
-    cardBg,
-    squircleBg,
-    cardBorder,
-    footerBorder,
-  };
 }
 
 function formatEventDate(startAt: string, endAt?: string) {
@@ -171,7 +122,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
     }
   }, [event.tintColor, event.coverUrl, event.coverCardUrl]);
 
-  const defaultPalette = getPalette(prominentColor || event.tintColor);
+  const defaultPalette = getPalette(prominentColor || event.tintColor, 'dark');
   const { pageBg, cardBg, squircleBg, cardBorder, footerBorder } = defaultPalette;
 
   // Sync navbar and body background seamlessly with event's custom pageBg
@@ -267,8 +218,16 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
     };
   }
 
-  // Find first purchasable ticket, or fallback to first available
+  const usedSpots = event._count?.approvedRegistrations ?? event._count?.registrations ?? 0;
+  const getRemainingSpots = (ticket: Ticket) =>
+    ticket.capacity ? Math.max(0, ticket.capacity - usedSpots) : null;
+
+  // Find first purchasable and available ticket, or fallback to first available
   const initialTicket =
+    availableTickets.find((t) => {
+      const remaining = getRemainingSpots(t);
+      return getTicketSaleStatus(t).canPurchase && (remaining === null || remaining > 0);
+    }) ||
     availableTickets.find((t) => getTicketSaleStatus(t).canPurchase) ||
     availableTickets[0];
 
@@ -328,7 +287,11 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
   );
   const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${locationQuery}`;
 
-  const attendeeCount = event._count?.registrations ?? event.registrations?.length ?? 0;
+  const attendeeCount =
+    event._count?.approvedRegistrations ??
+    event._count?.registrations ??
+    event.registrations?.length ??
+    0;
   const realRegistrations = event.registrations || [];
 
   const { user } = useAuth();
@@ -342,14 +305,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
 
   const canEdit = isOwner && !isOngoing;
 
-  const fontClass =
-    event.font === 'serif'
-      ? 'font-style-serif'
-      : event.font === 'mono'
-        ? 'font-style-mono'
-        : event.font === 'grotesk'
-          ? 'font-style-grotesk'
-          : 'font-style-sans';
+  const fontClass = getFontClass(event.font);
 
   const cityName = event.city || 'Jakarta';
 
@@ -364,6 +320,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
     >
       {/* Main Container - fully responsive mobile and desktop */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-20">
+        <div>
         {/* Host Banner with Manage and Edit Buttons */}
         {/* {isOwner && (
           <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white/[0.08] backdrop-blur-md border border-white/15 shadow-xl animate-in fade-in duration-300">
@@ -792,23 +749,29 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
                   const isSelected = ticket.id === selectedTicketId;
                   const isFree = ticket.price === 0 || ticket.type === 'free';
                   const saleStatus = getTicketSaleStatus(ticket);
-                  const remaining = ticket.capacity
-                    ? Math.max(0, ticket.capacity - (event._count?.registrations || 0))
-                    : null;
+                  const remaining = getRemainingSpots(ticket);
+                  const isSoldOut = remaining !== null && remaining <= 0;
+                  const isDisabled = !saleStatus.canPurchase || isSoldOut;
 
                   return (
                     <button
                       key={ticket.id}
                       type="button"
+                      disabled={isDisabled}
+                      aria-disabled={isDisabled}
                       onClick={() => {
                         if (!saleStatus.canPurchase) {
                           toast.info(saleStatus.badgeText || 'This ticket is not currently on sale');
                           return;
                         }
+                        if (isSoldOut) {
+                          toast.info('No spots remaining for this ticket');
+                          return;
+                        }
                         setSelectedTicketId(ticket.id);
                       }}
-                      className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${!saleStatus.canPurchase
-                        ? 'opacity-60 border-black/5 dark:border-white/[0.05] bg-black/5 dark:bg-black/40 cursor-not-allowed'
+                      className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${isDisabled
+                        ? 'opacity-50 border-black/5 dark:border-white/[0.05] bg-black/5 dark:bg-black/40 cursor-not-allowed'
                         : isSelected
                           ? 'border-slate-800/40 dark:border-white/50 bg-slate-100/90 dark:bg-white/[0.1] shadow-sm ring-1 ring-slate-800/20 dark:ring-white/20'
                           : 'border-black/[0.08] dark:border-white/[0.08] bg-black/[0.02] dark:bg-black/20 hover:border-black/20 dark:hover:border-white/20 hover:bg-black/[0.05] dark:hover:bg-white/[0.04]'
@@ -817,12 +780,12 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
                       {/* Radio Indicator & Details */}
                       <div className="flex items-start gap-3 min-w-0">
                         <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${isSelected && saleStatus.canPurchase
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors ${isSelected && !isDisabled
                             ? 'border-slate-900 bg-slate-900 dark:border-white dark:bg-white text-white dark:text-black'
                             : 'border-slate-400/60 dark:border-white/30 bg-transparent'
                             }`}
                         >
-                          {isSelected && saleStatus.canPurchase && (
+                          {isSelected && !isDisabled && (
                             <div className="w-1.5 h-1.5 rounded-full bg-white dark:bg-black" />
                           )}
                         </div>
@@ -833,18 +796,22 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
                               {ticket.name}
                             </span>
 
-                            {/* Presale / Sale Date Status Badge */}
-                            {saleStatus.badgeText && (
+                            {/* Presale / Sale Date / Sold Out Status Badge */}
+                            {saleStatus.badgeText ? (
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${saleStatus.badgeClass}`}
                               >
                                 {saleStatus.badgeText}
                               </span>
-                            )}
+                            ) : isSoldOut ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-red-500/15 text-red-300 border-red-500/30">
+                                Sold Out
+                              </span>
+                            ) : null}
                           </div>
 
                           {ticket.description && (
-                            <div className={`text-xs mt-1 leading-relaxed ${isSelected ? 'text-white/80 whitespace-pre-line' : 'text-white/50 line-clamp-1'}`}>
+                            <div className={`text-xs mt-1 leading-relaxed ${isSelected && !isDisabled ? 'text-white/80 whitespace-pre-line' : 'text-white/50 line-clamp-1'}`}>
                               {ticket.description}
                             </div>
                           )}
@@ -852,7 +819,11 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
                           {remaining !== null && (
                             <div className="text-[11px] text-white/50 mt-1 flex items-center gap-1">
                               <Clock className="w-3 h-3 text-white/40" />
-                              <span>{remaining} spots remaining</span>
+                              <span>
+                                {remaining === 0
+                                  ? 'No spots remaining'
+                                  : `${remaining} ${remaining === 1 ? 'spot' : 'spots'} remaining`}
+                              </span>
                             </div>
                           )}
                         </div>
@@ -1035,27 +1006,38 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
                     : 'Welcome! To join the event, please select a ticket and register below.'}
                 </p>
 
-                <button
-                  type="button"
-                  disabled={isPast || !selectedTicketSaleStatus.canPurchase}
-                  onClick={() => setIsRsvpOpen(true)}
-                  className={`w-full py-3.5 rounded-xl font-extrabold text-sm sm:text-base transition-all shadow-md active:scale-[0.99] ${!isPast && selectedTicketSaleStatus.canPurchase
-                    ? 'bg-white hover:bg-white/90 text-black cursor-pointer'
-                    : 'bg-white/10 text-white/40 cursor-not-allowed border border-white/10'
-                    }`}
-                >
-                  <span className="text-black font-extrabold">
-                    {isPast
-                      ? 'Event Ended'
-                      : !selectedTicketSaleStatus.canPurchase
-                        ? (selectedTicketSaleStatus.badgeText || 'Ticket Unavailable')
-                        : selectedTicket?.requireApproval || event.requireApproval
-                          ? 'Request to Join'
-                          : totalCost > 0
-                            ? `Register & Pay ${currencyDisplay} ${totalCost.toLocaleString()}`
-                            : 'Register Now'}
-                  </span>
-                </button>
+                {(() => {
+                  const selectedRemaining = selectedTicket ? getRemainingSpots(selectedTicket) : null;
+                  const isSelectedSoldOut = selectedRemaining !== null && selectedRemaining <= 0;
+                  const isRegisterDisabled = isPast || !selectedTicketSaleStatus.canPurchase || isSelectedSoldOut;
+
+                  return (
+                    <button
+                      type="button"
+                      data-primary-cta="true"
+                      disabled={isRegisterDisabled}
+                      onClick={() => setIsRsvpOpen(true)}
+                      className={`w-full py-3.5 rounded-xl font-extrabold text-sm sm:text-base transition-all shadow-md active:scale-[0.99] ${!isRegisterDisabled
+                        ? 'bg-white hover:bg-white/90 text-black cursor-pointer'
+                        : 'bg-white/10 text-white/50 cursor-not-allowed border border-white/10'
+                        }`}
+                    >
+                      <span className={!isRegisterDisabled ? 'text-black font-extrabold' : 'text-white/50 font-extrabold'}>
+                        {isPast
+                          ? 'Event Ended'
+                          : !selectedTicketSaleStatus.canPurchase
+                            ? (selectedTicketSaleStatus.badgeText || 'Ticket Unavailable')
+                            : isSelectedSoldOut
+                              ? 'Sold Out'
+                              : selectedTicket?.requireApproval || event.requireApproval
+                                ? 'Request to Join'
+                                : totalCost > 0
+                                  ? `Register & Pay ${currencyDisplay} ${totalCost.toLocaleString()}`
+                                  : 'Register Now'}
+                      </span>
+                    </button>
+                  );
+                })()}
 
                 {/* {isOwner && (
                   <div className="flex items-center gap-2 pt-1">
@@ -1147,6 +1129,7 @@ export default function EventDetailView({ initialEvent }: EventDetailViewProps) 
               )}
             </div>
           </div>
+        </div>
         </div>
       </div>
 

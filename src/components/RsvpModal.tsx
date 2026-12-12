@@ -9,14 +9,17 @@ import { toast } from '@/components/ui/sonner';
 import { useAuth } from '@/context/AuthContext';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { EventItem, registerForEvent, Registration, Ticket } from '@/lib/api';
+import { getFontClass, getPalette } from '@/lib/fonts';
 import { formatEventDate, formatEventTime } from '@/lib/utils';
 import {
   AlertCircle,
   Calendar as CalendarIcon,
   CheckCircle2,
   Clock,
+  Map,
   MapPin,
   ShieldCheck,
+  Speaker,
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -122,6 +125,24 @@ export default function RsvpModal({
   const isDesktop = useMediaQuery('(min-width: 768px)');
   const [mounted, setMounted] = useState(false);
 
+  const isLight = false;
+  const palette = getPalette(event.tintColor, 'dark');
+  const fontClass = getFontClass(event.font);
+
+  const textPrimary = isLight ? 'text-slate-900' : 'text-[#eef0f5]';
+  const textSecondary = isLight ? 'text-slate-600' : 'text-[#a3a9b8]';
+  const textMuted = isLight ? 'text-slate-500' : 'text-[#7a8296]';
+  const borderSubtle = isLight ? 'border-slate-900/10' : 'border-white/[0.08]';
+  const inputSurface = isLight
+    ? 'border-slate-900/15 bg-white/80 text-slate-900 placeholder:text-slate-400'
+    : 'border-white/[0.08] bg-black/25 text-[#eef0f5] placeholder:text-[#7a8296]';
+  const primaryBtnSurface = isLight
+    ? 'bg-slate-900 text-white hover:bg-slate-800'
+    : 'bg-[#eef0f5] text-[#0b0d14] hover:bg-[#eef0f5]/90';
+  const secondaryBtnSurface = isLight
+    ? 'border-slate-900/15 bg-slate-900/5 text-slate-900 hover:bg-slate-900/10'
+    : 'border-white/[0.08] bg-white/[0.06] text-[#eef0f5] hover:bg-white/[0.12]';
+
   const formId = useId();
   const nameInputId = `${formId}-name`;
   const emailInputId = `${formId}-email`;
@@ -140,8 +161,16 @@ export default function RsvpModal({
 
   const isPast = event.endAt ? new Date() > new Date(event.endAt) : false;
   const tickets = event.tickets ?? [];
+  const usedSpots = event._count?.approvedRegistrations ?? event._count?.registrations ?? 0;
+  const getRemainingSpots = (t: Ticket) =>
+    t.capacity ? Math.max(0, t.capacity - usedSpots) : null;
   const firstPurchasable =
-    tickets.find((t) => getTicketSaleStatus(t, isPast).canPurchase) || tickets[0];
+    tickets.find((t) => {
+      const remaining = getRemainingSpots(t);
+      return getTicketSaleStatus(t, isPast).canPurchase && (remaining === null || remaining > 0);
+    }) ||
+    tickets.find((t) => getTicketSaleStatus(t, isPast).canPurchase) ||
+    tickets[0];
 
   const [selectedTicketId, setSelectedTicketId] = useState<string>(
     initialTicketId || firstPurchasable?.id || ''
@@ -326,7 +355,7 @@ export default function RsvpModal({
         size="icon"
         onClick={onClose}
         aria-label="Close registration drawer"
-        className={`h-10 w-10 flex-shrink-0 rounded-lg border-white/[0.08] bg-[#1a1e28] text-[#a3a9b8] hover:bg-[#222734] hover:text-[#eef0f5] transition-colors duration-150 ${focusRingClass}`}
+        className={`h-10 w-10 flex-shrink-0 rounded-[6px] ${secondaryBtnSurface} transition-colors duration-150 ${focusRingClass}`}
       >
         <X className="h-4 w-4 stroke-[1.5]" aria-hidden="true" />
       </Button>
@@ -338,17 +367,20 @@ export default function RsvpModal({
     const isApproved = confirmedRegistration.status === 'APPROVED';
 
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#11141c]">
+      <div
+        className={`flex h-full min-h-0 flex-col overflow-hidden ${isLight ? 'event-display-light' : ''}`}
+        style={{ backgroundColor: palette.pageBg }}
+      >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-5">
+        <div className={`flex items-start justify-between gap-4 border-b ${borderSubtle} px-6 py-5`}>
           <div className={`min-w-0 space-y-1.5 ${isDesktop ? 'pr-10' : ''}`}>
-            <div className="inline-flex items-center gap-2 text-xs text-[#a3a9b8]">
+            <div className={`inline-flex items-center gap-2 text-xs ${textSecondary}`}>
               <span
                 className={`h-1.5 w-1.5 rounded-full ${isApproved ? 'bg-[#4cc38a]' : 'bg-[#e5a93c]'}`}
               />
               <span>{isApproved ? 'Pass issued' : 'Request received'}</span>
             </div>
-            <h2 className="text-xl font-medium tracking-[-0.01em] leading-snug text-[#eef0f5] break-words">
+            <h2 className={`text-xl font-medium tracking-[-0.01em] leading-snug ${textPrimary} break-words`}>
               {isApproved ? 'You are on the guest list' : 'Awaiting host approval'}
             </h2>
           </div>
@@ -358,7 +390,10 @@ export default function RsvpModal({
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5">
           <div className="space-y-4">
-            <div className="flex items-start gap-3 rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4">
+            <div
+              className={`flex items-start gap-3 rounded-[6px] border p-4`}
+              style={{ backgroundColor: palette.cardBg, borderColor: palette.cardBorder }}
+            >
               {isApproved ? (
                 <CheckCircle2
                   className="mt-0.5 h-4 w-4 stroke-[1.5] flex-shrink-0 text-[#4cc38a]"
@@ -370,7 +405,7 @@ export default function RsvpModal({
                   aria-hidden="true"
                 />
               )}
-              <p className="text-sm leading-relaxed text-[#a3a9b8]">
+              <p className={`text-sm leading-relaxed ${textSecondary}`}>
                 {isApproved
                   ? `Your pass for ${event.name} has been emailed to ${confirmedRegistration.email || email}.`
                   : `Your request for ${event.name} is with the host. Once approved, your QR pass will be sent to ${confirmedRegistration.email || email}.`}
@@ -378,35 +413,38 @@ export default function RsvpModal({
             </div>
 
             {/* Perforated digital pass stub */}
-            <div className="relative rounded-2xl border border-white/[0.08] bg-[#0b0d14] text-left">
+            <div
+              className="relative rounded-[6px] border text-left"
+              style={{ backgroundColor: palette.cardBg, borderColor: palette.cardBorder }}
+            >
               <div className="space-y-3 p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
-                    <p className="text-xs text-[#7a8296] tabular-nums">
+                    <p className={`text-xs ${textMuted} tabular-nums`}>
                       {dateFormatted} · {timeFormatted}
                     </p>
-                    <h3 className="text-base font-medium text-[#eef0f5] break-words">
+                    <h3 className={`text-base font-medium ${textPrimary} break-words`}>
                       {event.name}
                     </h3>
                   </div>
                   <Badge
                     variant="outline"
-                    className="flex-shrink-0 rounded-md border-white/[0.08] bg-[#1a1e28] px-2.5 py-1 text-xs font-medium text-[#eef0f5]"
+                    className={`flex-shrink-0 rounded-[6px] ${borderSubtle} px-2.5 py-1 text-xs font-medium ${textPrimary}`}
                   >
                     {confirmedRegistration.ticket?.name || activeTicket?.name || 'General Admission'}
                   </Badge>
                 </div>
 
                 {(event.address || event.city) && (
-                  <p className="flex items-center gap-2 text-xs text-[#a3a9b8]">
-                    <MapPin className="h-4 w-4 stroke-[1.5] flex-shrink-0 text-[#7a8296]" aria-hidden="true" />
+                  <p className={`flex items-center gap-2 text-xs ${textSecondary}`}>
+                    <MapPin className={`h-4 w-4 stroke-[1.5] flex-shrink-0 ${textMuted}`} aria-hidden="true" />
                     <span className="truncate">{event.address || event.city}</span>
                   </p>
                 )}
 
-                <div className="flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs">
-                  <span className="text-[#7a8296]">Attendee</span>
-                  <span className="font-medium text-[#eef0f5]">
+                <div className={`flex items-center justify-between border-t ${borderSubtle} pt-3 text-xs`}>
+                  <span className={textMuted}>Attendee</span>
+                  <span className={`font-medium ${textPrimary}`}>
                     {confirmedRegistration.name || name}
                   </span>
                 </div>
@@ -414,15 +452,21 @@ export default function RsvpModal({
 
               {/* Perforated stub divider */}
               <div className="relative flex items-center px-4" aria-hidden="true">
-                <div className="-ml-6 h-4 w-4 rounded-full border-r border-white/[0.08] bg-[#11141c]" />
-                <div className="mx-2 flex-1 border-t border-dashed border-white/[0.12]" />
-                <div className="-mr-6 h-4 w-4 rounded-full border-l border-white/[0.08] bg-[#11141c]" />
+                <div
+                  className={`-ml-6 h-4 w-4 rounded-full border-r ${borderSubtle}`}
+                  style={{ backgroundColor: palette.pageBg }}
+                />
+                <div className={`mx-2 flex-1 border-t border-dashed ${borderSubtle}`} />
+                <div
+                  className={`-mr-6 h-4 w-4 rounded-full border-l ${borderSubtle}`}
+                  style={{ backgroundColor: palette.pageBg }}
+                />
               </div>
 
               <div className="flex flex-col items-center p-5 text-center space-y-3">
                 {isApproved && passQrUrl ? (
                   <>
-                    <div className="rounded-xl bg-white p-2.5">
+                    <div className="rounded-[6px] bg-white p-2.5">
                       <img
                         src={passQrUrl}
                         alt={`Entry QR code for ${event.name}`}
@@ -432,13 +476,13 @@ export default function RsvpModal({
                       />
                     </div>
                     {confirmedRegistration.ticketKey && (
-                      <code className="rounded-md border border-white/[0.08] bg-[#1a1e28] px-2.5 py-1 font-mono text-xs text-[#a3a9b8]">
+                      <code className={`rounded-[6px] border ${borderSubtle} px-2.5 py-1 font-mono text-xs ${textSecondary}`}>
                         {confirmedRegistration.ticketKey}
                       </code>
                     )}
                   </>
                 ) : (
-                  <p className="rounded-lg border border-white/[0.08] bg-[#11141c] px-4 py-3 text-xs text-[#a3a9b8]">
+                  <p className={`rounded-[6px] border ${borderSubtle} px-4 py-3 text-xs ${textSecondary}`}>
                     {isApproved
                       ? 'Preparing your check-in pass'
                       : 'QR pass and ticket key will be issued after host approval'}
@@ -448,15 +492,18 @@ export default function RsvpModal({
             </div>
 
             {selectedMerchandise.length > 0 && (
-              <div className="rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4 space-y-2.5">
-                <div className="text-xs font-medium text-[#a3a9b8]">Included add-ons</div>
+              <div
+                className="rounded-[6px] border p-4 space-y-2.5"
+                style={{ backgroundColor: palette.cardBg, borderColor: palette.cardBorder }}
+              >
+                <div className={`text-xs font-medium ${textSecondary}`}>Included add-ons</div>
                 <div className="space-y-1.5">
                   {selectedMerchandise.map((m) => (
                     <div key={m.id} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="min-w-0 truncate text-[#a3a9b8]">
+                      <span className={`min-w-0 truncate ${textSecondary}`}>
                         {m.name} × {m.quantity}
                       </span>
-                      <span className="flex-shrink-0 font-medium tabular-nums text-[#eef0f5]">
+                      <span className={`flex-shrink-0 font-medium tabular-nums ${textPrimary}`}>
                         {m.price === 0 ? 'Free' : `${currency} ${(m.price * m.quantity).toLocaleString()}`}
                       </span>
                     </div>
@@ -468,11 +515,14 @@ export default function RsvpModal({
         </div>
 
         {/* Footer */}
-        <div className="flex flex-col gap-2 border-t border-white/[0.08] bg-[#11141c] px-6 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:flex-row">
+        <div
+          className={`flex flex-col gap-2 border-t ${borderSubtle} px-6 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:flex-row`}
+          style={{ backgroundColor: palette.pageBg }}
+        >
           <Button
             asChild
             variant="default"
-            className={`h-11 flex-1 gap-2 rounded-lg bg-[#eef0f5] font-medium text-[#0b0d14] hover:bg-[#eef0f5]/90 shadow-none transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
+            className={`h-11 flex-1 gap-2 rounded-[6px] ${primaryBtnSurface} font-medium shadow-none transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
           >
             <a href={getGoogleCalendarUrl()} target="_blank" rel="noopener noreferrer">
               <CalendarIcon className="h-4 w-4 stroke-[1.5]" aria-hidden="true" />
@@ -483,7 +533,7 @@ export default function RsvpModal({
             type="button"
             variant="outline"
             onClick={onClose}
-            className={`h-11 rounded-lg border-white/[0.08] bg-[#1a1e28] px-6 font-medium text-[#eef0f5] hover:bg-[#222734] transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
+            className={`h-11 rounded-[6px] ${secondaryBtnSurface} px-6 font-medium transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
           >
             Done
           </Button>
@@ -493,10 +543,13 @@ export default function RsvpModal({
   };
 
   const renderFormView = () => {
+    const activeRemaining = activeTicket ? getRemainingSpots(activeTicket) : null;
+    const isActiveSoldOut = activeRemaining !== null && activeRemaining <= 0;
     const submitDisabled =
       isSubmitting ||
       isPast ||
       !activeTicket ||
+      isActiveSoldOut ||
       (activeTicketSaleStatus ? !activeTicketSaleStatus.canPurchase : false);
 
     return (
@@ -504,27 +557,32 @@ export default function RsvpModal({
         onSubmit={handleSubmit}
         noValidate
         aria-busy={isSubmitting}
-        className="flex h-full min-h-0 flex-col overflow-hidden bg-[#11141c]"
+        className={`flex h-full min-h-0 flex-col overflow-hidden ${isLight ? 'event-display-light' : ''}`}
+        style={{ backgroundColor: palette.pageBg }}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-5">
+        <div className={`flex items-start justify-between gap-4 border-b ${borderSubtle} px-6 py-5`}>
           <div className={`min-w-0 space-y-1.5 ${isDesktop ? 'pr-10' : ''}`}>
-            <p className="text-xs text-[#a3a9b8] tabular-nums">
+            <p className={`text-xs ${textSecondary} tabular-nums`}>
               {dateFormatted} · {timeFormatted}
             </p>
-            <h2 className="text-xl font-medium leading-snug tracking-[-0.01em] text-[#eef0f5] break-words">
+            <h2 className={`text-xl font-medium leading-snug tracking-[-0.01em] ${textPrimary} break-words`}>
               {event.name}
             </h2>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#7a8296]">
-              <span>
-                Hosted by <span className="text-[#a3a9b8]">{event.host?.name || 'Community Host'}</span>
-              </span>
+            <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs ${textMuted}`}>
               {event.city && (
                 <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="h-4 w-4 stroke-[1.5] text-[#7a8296]" aria-hidden="true" />
-                  <span>{event.city}</span>
+                  <Map className={`h-4 w-4 stroke-[1.5] ${textMuted}`} aria-hidden="true" />
+                  <span>{event.address || event.city}</span>
                 </span>
               )}
+
+              <span className="inline-flex items-center gap-1.5">
+                <Speaker className={`h-4 w-4 stroke-[1.5] ${textMuted}`} aria-hidden="true" />
+                Hosted by <span className={textSecondary}>{event.host?.name || 'Community Host'}</span>
+              </span>
+
+
             </div>
           </div>
           {renderMobileCloseButton()}
@@ -548,12 +606,12 @@ export default function RsvpModal({
             <div className="flex items-center justify-between gap-2">
               <legend
                 id={tierGroupLabelId}
-                className="text-xs font-medium text-[#a3a9b8]"
+                className={`text-xs font-medium ${textSecondary}`}
               >
                 Select ticket
               </legend>
               {tickets.length > 0 && (
-                <span className="text-xs text-[#7a8296] tabular-nums">
+                <span className={`text-xs ${textMuted} tabular-nums`}>
                   {tickets.length} {tickets.length === 1 ? 'tier' : 'tiers'}
                 </span>
               )}
@@ -569,62 +627,75 @@ export default function RsvpModal({
                   const saleStatus = getTicketSaleStatus(t, isPast);
                   const isSelected = selectedTicketId === t.id;
                   const isFree = t.price === 0 || t.type === 'free';
-                  const remaining = t.capacity
-                    ? Math.max(0, t.capacity - (event._count?.registrations || 0))
-                    : null;
+                  const remaining = getRemainingSpots(t);
+                  const isSoldOut = remaining !== null && remaining <= 0;
+                  const isDisabled = !saleStatus.canPurchase || isSoldOut;
 
                   return (
                     <button
                       key={t.id}
                       type="button"
                       role="radio"
-                      aria-checked={isSelected}
-                      aria-disabled={!saleStatus.canPurchase}
+                      disabled={isDisabled}
+                      aria-checked={isSelected && !isDisabled}
+                      aria-disabled={isDisabled}
                       onClick={() => {
-                        if (saleStatus.canPurchase) {
-                          setSelectedTicketId(t.id);
-                          setError(null);
-                        } else {
+                        if (!saleStatus.canPurchase) {
                           toast.info(saleStatus.badgeText || 'This ticket is currently unavailable');
+                          return;
                         }
+                        if (isSoldOut) {
+                          toast.info('No spots left for this ticket');
+                          return;
+                        }
+                        setSelectedTicketId(t.id);
+                        setError(null);
                       }}
-                      className={`w-full rounded-xl border p-4 text-left transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${focusRingClass} ${
-                        !saleStatus.canPurchase
-                          ? 'cursor-not-allowed border-white/[0.06] bg-[#0b0d14]/60 opacity-55'
-                          : isSelected
-                            ? 'cursor-pointer border-[#3b82f6] bg-[#1a1e28]'
-                            : 'cursor-pointer border-white/[0.08] bg-[#0b0d14] hover:border-white/[0.16] hover:bg-[#1a1e28]/60'
-                      }`}
+                      className={`w-full rounded-[6px] border p-4 text-left transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${focusRingClass} ${isDisabled
+                        ? `cursor-not-allowed ${borderSubtle} opacity-50`
+                        : isSelected
+                          ? 'cursor-pointer border-[#3b82f6] ring-1 ring-[#3b82f6]/40'
+                          : `cursor-pointer ${borderSubtle} hover:border-[#3b82f6]/50`
+                        }`}
+                      style={{ backgroundColor: palette.cardBg }}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-start gap-3">
                           <span
                             aria-hidden="true"
-                            className={`mt-0.5 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border transition-colors duration-150 ${
-                              isSelected && saleStatus.canPurchase
-                                ? 'border-[#3b82f6] bg-[#3b82f6]'
+                            className={`mt-0.5 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full border transition-colors duration-150 ${isSelected && !isDisabled
+                              ? 'border-[#3b82f6] bg-[#3b82f6]'
+                              : isLight
+                                ? 'border-slate-400 bg-transparent'
                                 : 'border-white/30 bg-transparent'
-                            }`}
+                              }`}
                           >
-                            {isSelected && saleStatus.canPurchase && (
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#eef0f5]" />
+                            {isSelected && !isDisabled && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-white" />
                             )}
                           </span>
 
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-medium text-[#eef0f5]">
+                              <span className={`text-sm font-medium ${textPrimary}`}>
                                 {t.name}
                               </span>
 
-                              {saleStatus.badgeText && (
+                              {saleStatus.badgeText ? (
                                 <Badge
                                   variant="outline"
                                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${saleStatus.badgeClass}`}
                                 >
                                   {saleStatus.badgeText}
                                 </Badge>
-                              )}
+                              ) : isSoldOut ? (
+                                <Badge
+                                  variant="outline"
+                                  className="rounded-md border-[#e5484d]/30 bg-[#e5484d]/10 px-2 py-0.5 text-[11px] font-medium text-[#e5484d]"
+                                >
+                                  Sold out
+                                </Badge>
+                              ) : null}
 
                               {(t.requireApproval || event.requireApproval) && (
                                 <Badge
@@ -638,7 +709,7 @@ export default function RsvpModal({
                             </div>
 
                             {remaining !== null && (
-                              <p className="text-xs text-[#7a8296] tabular-nums">
+                              <p className={`text-xs ${textMuted} tabular-nums`}>
                                 {remaining === 0
                                   ? 'No spots left'
                                   : `${remaining} ${remaining === 1 ? 'spot' : 'spots'} left`}
@@ -647,7 +718,7 @@ export default function RsvpModal({
                           </div>
                         </div>
 
-                        <span className="flex-shrink-0 text-sm font-medium tabular-nums text-[#eef0f5]">
+                        <span className={`flex-shrink-0 text-sm font-medium tabular-nums ${textPrimary}`}>
                           {isFree ? 'Free' : formatPrice(t.price, t.currency || 'IDR')}
                         </span>
                       </div>
@@ -672,7 +743,8 @@ export default function RsvpModal({
           {activeTicket && (
             <section
               aria-label="Order summary"
-              className="rounded-xl border border-white/[0.08] bg-[#0b0d14] p-4 text-xs space-y-3"
+              className="rounded-xl border border-white/[0.08] p-4 text-xs space-y-3"
+              style={{ backgroundColor: palette.cardBg }}
             >
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 text-[#a3a9b8]">
@@ -704,11 +776,11 @@ export default function RsvpModal({
           )}
 
           {/* Registrant Details */}
-          <section aria-label="Registrant details" className="space-y-4 border-t border-white/[0.08] pt-5">
-            <h3 className="text-xs font-medium text-[#a3a9b8]">Your details</h3>
+          <section aria-label="Registrant details" className={`space-y-4 border-t ${borderSubtle} pt-5`}>
+            <h3 className={`text-xs font-medium ${textSecondary}`}>Your details</h3>
 
             <div className="space-y-1.5">
-              <label htmlFor={nameInputId} className="block text-xs font-medium text-[#a3a9b8]">
+              <label htmlFor={nameInputId} className={`block text-xs font-medium ${textSecondary}`}>
                 Full name
               </label>
               <Input
@@ -724,7 +796,7 @@ export default function RsvpModal({
                   setName(e.target.value);
                   if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: undefined }));
                 }}
-                className={`h-10 rounded-lg border-white/[0.08] bg-[#0b0d14] text-sm text-[#eef0f5] placeholder:text-[#7a8296] focus-visible:border-[#3b82f6] ${focusRingClass}`}
+                className={`h-10 rounded-[6px] ${inputSurface} text-sm focus-visible:border-[#3b82f6] ${focusRingClass}`}
               />
               {fieldErrors.name && (
                 <p id={`${nameInputId}-error`} role="alert" className="flex items-center gap-1.5 text-xs text-[#e5484d]">
@@ -735,7 +807,7 @@ export default function RsvpModal({
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor={emailInputId} className="block text-xs font-medium text-[#a3a9b8]">
+              <label htmlFor={emailInputId} className={`block text-xs font-medium ${textSecondary}`}>
                 Email address
               </label>
               <Input
@@ -751,7 +823,7 @@ export default function RsvpModal({
                   setEmail(e.target.value);
                   if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
                 }}
-                className={`h-10 rounded-lg border-white/[0.08] bg-[#0b0d14] text-sm text-[#eef0f5] placeholder:text-[#7a8296] focus-visible:border-[#3b82f6] ${focusRingClass}`}
+                className={`h-10 rounded-[6px] ${inputSurface} text-sm focus-visible:border-[#3b82f6] ${focusRingClass}`}
               />
               {fieldErrors.email && (
                 <p id={`${emailInputId}-error`} role="alert" className="flex items-center gap-1.5 text-xs text-[#e5484d]">
@@ -759,7 +831,7 @@ export default function RsvpModal({
                   <span>{fieldErrors.email}</span>
                 </p>
               )}
-              <p id={`${emailInputId}-hint`} className="text-xs text-[#7a8296]">
+              <p id={`${emailInputId}-hint`} className={`text-xs ${textMuted}`}>
                 Pass and event updates will be sent to this address
               </p>
             </div>
@@ -775,7 +847,8 @@ export default function RsvpModal({
                   placeholder="Share what you are working on or why you want to join"
                   value={projectIdea}
                   onChange={(e) => setProjectIdea(e.target.value)}
-                  className={`w-full resize-none rounded-lg border border-white/[0.08] bg-[#0b0d14] px-3.5 py-2.5 text-sm leading-relaxed text-[#eef0f5] placeholder:text-[#7a8296] focus:border-[#3b82f6] ${focusRingClass}`}
+                  style={{ backgroundColor: palette.pageBg }}
+                  className={`w-full resize-none rounded-lg border border-white/[0.08] px-3.5 py-2.5 text-sm leading-relaxed text-[#eef0f5] placeholder:text-[#7a8296] focus:border-[#3b82f6] ${focusRingClass}`}
                 />
               </div>
             )}
@@ -783,11 +856,14 @@ export default function RsvpModal({
         </div>
 
         {/* Sticky Footer */}
-        <div className="flex-shrink-0 border-t border-white/[0.08] bg-[#11141c] px-6 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div
+          className={`flex-shrink-0 border-t ${borderSubtle} px-6 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]`}
+          style={{ backgroundColor: palette.pageBg }}
+        >
           <Button
             type="submit"
             disabled={submitDisabled}
-            className={`h-11 w-full rounded-lg bg-[#eef0f5] px-4 text-sm font-medium text-[#0b0d14] hover:bg-[#eef0f5]/90 shadow-none disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
+            className={`h-11 w-full rounded-[6px] ${primaryBtnSurface} px-4 text-sm font-medium shadow-none disabled:cursor-not-allowed disabled:opacity-50 transition-colors duration-150 active:scale-[0.98] ${focusRingClass}`}
           >
             {isSubmitting ? (
               <span className="inline-flex items-center gap-2" role="status">
@@ -803,6 +879,8 @@ export default function RsvpModal({
               'Registration unavailable'
             ) : activeTicketSaleStatus && !activeTicketSaleStatus.canPurchase ? (
               activeTicketSaleStatus.badgeText || 'Ticket unavailable'
+            ) : isActiveSoldOut ? (
+              'Sold out'
             ) : needsApproval ? (
               'Request to join'
             ) : grandTotal > 0 ? (
@@ -812,7 +890,7 @@ export default function RsvpModal({
             )}
           </Button>
 
-          <p className="mt-2 text-center text-xs text-[#7a8296]">
+          <p className={`mt-2 text-center text-xs ${textMuted}`}>
             Event updates are sent by the host to the email above
           </p>
         </div>
@@ -828,7 +906,8 @@ export default function RsvpModal({
         <SheetContent
           side="right"
           aria-label={`Register for ${event.name}`}
-          className="flex h-full w-full flex-col overflow-hidden border-l border-white/[0.08] bg-[#11141c] p-0 text-[#eef0f5] shadow-2xl sm:max-w-lg md:max-w-xl"
+          style={{ backgroundColor: palette.pageBg, borderColor: palette.cardBorder }}
+          className={`inset-y-3 right-3 flex h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-[12px] border p-0 shadow-2xl sm:max-w-lg md:max-w-[430px] ${textPrimary} ${fontClass}`}
         >
           {confirmedRegistration ? renderConfirmationView() : renderFormView()}
         </SheetContent>
@@ -840,7 +919,8 @@ export default function RsvpModal({
     <Drawer open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DrawerContent
         aria-label={`Register for ${event.name}`}
-        className="flex h-[88dvh] max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl border-t border-white/[0.08] bg-[#11141c] p-0 text-[#eef0f5]"
+        style={{ backgroundColor: palette.pageBg, borderColor: palette.cardBorder }}
+        className={`mx-2 mb-2 flex h-[88dvh] max-h-[92dvh] flex-col overflow-hidden rounded-[6px] border p-0 ${textPrimary} ${fontClass}`}
       >
         {confirmedRegistration ? renderConfirmationView() : renderFormView()}
       </DrawerContent>

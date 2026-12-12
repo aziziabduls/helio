@@ -18,6 +18,55 @@
   font-family: var(--font-grotesk), 'Space Grotesk', system-ui, sans-serif !important;
 }
 
+.font-style-nunito {
+  font-family: var(--font-nunito), 'Nunito', system-ui, sans-serif !important;
+}
+
+.font-style-museo {
+  font-family: var(--font-museo), 'MuseoModerno', system-ui, sans-serif !important;
+}
+
+.font-style-inter {
+  font-family: var(--font-inter), 'Inter', system-ui, sans-serif !important;
+}
+
+.font-style-poppins {
+  font-family: var(--font-poppins), 'Poppins', system-ui, sans-serif !important;
+}
+
+.font-style-dm-sans {
+  font-family: var(--font-dm-sans), 'DM Sans', system-ui, sans-serif !important;
+}
+
+.font-style-outfit {
+  font-family: var(--font-outfit), 'Outfit', system-ui, sans-serif !important;
+}
+
+.font-style-montserrat {
+  font-family: var(--font-montserrat), 'Montserrat', system-ui, sans-serif !important;
+}
+
+.font-style-jost {
+  font-family: var(--font-jost), 'Jost', system-ui, sans-serif !important;
+}
+
+.font-style-syne {
+  font-family: var(--font-syne), 'Syne', system-ui, sans-serif !important;
+}
+
+.font-style-lora {
+  font-family: var(--font-lora), 'Lora', Georgia, serif !important;
+}
+
+.font-style-instrument-serif {
+  font-family: var(--font-instrument-serif), 'Instrument Serif', Georgia, serif !important;
+}
+
+.font-style-bebas {
+  font-family: var(--font-bebas), 'Bebas Neue', Impact, sans-serif !important;
+  letter-spacing: 0.02em;
+}
+
 @layer base {
   :root,
   .dark {
@@ -176,4 +225,176 @@ header.navbar-root.is-transparent {
 [data-sonner-toaster] [data-sonner-toast] [data-title],
 [data-sonner-toaster] [data-sonner-toast] [data-description] {
   color: #ffffff !important;
+}
+
+/* Event Light Display Mode */
+.event-display-light {
+  color: #0f172a;
+}
+
+.event-display-light .text-white {
+  color: #0f172a !important;
+}
+
+.event-display-light .text-white\/90 {
+  color: rgba(15, 23, 42, 0.9) !important;
+}
+
+.event-display-light .text-white\/80 {
+  color: rgba(15, 23, 42, 0.8) !important;
+}
+
+.event-display-light .text-white\/70 {
+  color: rgba(15, 23, 42, 0.72) !important;
+}
+
+.event-display-light .text-white\/60 {
+  color: rgba(15, 23, 42, 0.62) !important;
+}
+
+.event-display-light .text-white\/50 {
+  color: rgba(15, 23, 42, 0.54) !important;
+}
+
+.event-display-light .text-white\/40 {
+  color: rgba(15, 23, 42, 0.45) !important;
+}
+
+.event-display-light .text-white\/30 {
+  color: rgba(15, 23, 42, 0.35) !important;
+}
+
+.event-display-light .text-white\/95 {
+  color: rgba(15, 23, 42, 0.95) !important;
+}
+
+.event-display-light .hover\:text-white:hover {
+  color: #0f172a !important;
+}
+
+.event-display-light .placeholder-white\/30::placeholder,
+.event-display-light .placeholder\:text-white\/30::placeholder {
+  color: rgba(15, 23, 42, 0.35) !important;
+}
+
+.event-display-light .placeholder-white\/40::placeholder,
+.event-display-light .placeholder\:text-white\/40::placeholder {
+  color: rgba(15, 23, 42, 0.45) !important;
+}
+
+.event-display-light input,
+.event-display-light textarea,
+.event-display-light select {
+  color: #0f172a;
+}
+
+.event-display-light .text-blue-200,
+.event-display-light .text-blue-300,
+.event-display-light .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+
+.event-display-light .text-emerald-400 {
+  color: #047857 !important;
+}
+
+.event-display-light .text-amber-300,
+.event-display-light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+.event-display-light .text-purple-300,
+.event-display-light .text-purple-400 {
+  color: #6d28d9 !important;
+}
+
+.event-display-light .text-red-200,
+.event-display-light .text-red-300,
+.event-display-light .text-red-400 {
+  color: #dc2626 !important;
+}
+
+.event-display-light .text-zinc-300 {
+  color: #475569 !important;
+}
+
+.event-display-light .bg-white\/5,
+.event-display-light .bg-white\/\[0\.03\],
+.event-display-light .bg-white\/\[0\.04\],
+.event-display-light .bg-black\/20,
+.event-display-light .bg-black\/25,
+.event-display-light .bg-black\/30,
+.event-display-light .bg-black\/40 {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
+.event-display-light .bg-white\/10 {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+.event-display-light .hover\:bg-white\/10:hover,
+.event-display-light .hover\:bg-white\/\[0\.08\]:hover,
+.event-display-light .hover\:bg-white\/\[0\.04\]:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+.event-display-light .border-white\/10,
+.event-display-light .border-white\/15,
+.event-display-light .border-white\/20,
+.event-display-light .border-white\/\[0\.08\] {
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* Keep white text on dark media overlays inside light mode */
+.event-display-light .bg-black\/50,
+.event-display-light .bg-black\/60,
+.event-display-light .bg-black\/70,
+.event-display-light .bg-black\/80 {
+  color: #ffffff !important;
+}
+
+.event-display-light .bg-black\/50 .text-white,
+.event-display-light .bg-black\/60 .text-white,
+.event-display-light .bg-black\/70 .text-white,
+.event-display-light .bg-black\/80 .text-white,
+.event-display-light .bg-black\/50.text-white,
+.event-display-light .bg-black\/60.text-white,
+.event-display-light .bg-black\/70.text-white,
+.event-display-light .bg-black\/80.text-white {
+  color: #ffffff !important;
+}
+
+.event-display-light .bg-black\/50 .text-white\/90,
+.event-display-light .bg-black\/60 .text-white\/90,
+.event-display-light .bg-black\/70 .text-white\/90,
+.event-display-light .bg-black\/70.text-white\/90 {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+.event-display-light .bg-black\/50 .text-white\/70,
+.event-display-light .bg-black\/60 .text-white\/70,
+.event-display-light .bg-black\/70 .text-white\/70 {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+.event-display-light [data-primary-cta='true'] {
+  background-color: #0f172a !important;
+  color: #ffffff !important;
+}
+
+.event-display-light [data-primary-cta='true'] span {
+  color: #ffffff !important;
+}
+
+.event-display-light [data-primary-cta='true']:hover {
+  background-color: #1e293b !important;
+}
+
+.event-display-light [data-primary-cta='true']:disabled {
+  background-color: rgba(15, 23, 42, 0.12) !important;
+  color: rgba(15, 23, 42, 0.45) !important;
+}
+
+.event-display-light [data-primary-cta='true']:disabled span {
+  color: rgba(15, 23, 42, 0.45) !important;
 }

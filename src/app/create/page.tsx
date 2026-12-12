@@ -9,6 +9,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  FONT_OPTIONS,
+  getFontClass,
+  getFontOption,
+  getPalette,
+} from '@/lib/fonts';
 import MultipleSelector from '@/components/ui/multi-select';
 import {
   Select,
@@ -34,16 +45,25 @@ import {
 } from '@/lib/api';
 import { extractDominantColorFromImage } from '@/lib/colorExtractor';
 import {
+  AlignLeft,
   ArrowLeft,
+  ArrowUpToLine,
   Calendar as CalIcon,
   Camera,
+  Check,
   ChevronDown,
   Clock,
+  Globe,
   Image as ImageIcon,
+  Lock,
   MapPin,
+  Pencil,
   Plus,
+  ShoppingBag,
   Sparkles,
+  Ticket,
   Trash2,
+  Type,
   Upload,
   X
 } from 'lucide-react';
@@ -87,13 +107,6 @@ const PRESET_TINTS = [
   { name: 'Warm Amber', hex: '#451a03' },
   { name: 'Emerald Green', hex: '#064e3b' },
   { name: 'Slate Dark', hex: '#18181b' },
-];
-
-const FONT_OPTIONS = [
-  { id: 'sans', name: 'Sans', label: 'Modern Sans', className: 'font-style-sans' },
-  { id: 'serif', name: 'Serif', label: 'Editorial Serif', className: 'font-style-serif' },
-  { id: 'mono', name: 'Mono', label: 'Hacker Mono', className: 'font-style-mono' },
-  { id: 'grotesk', name: 'Grotesk', label: 'Bold Tech', className: 'font-style-grotesk' },
 ];
 
 const DEFAULT_CATEGORIES = [
@@ -181,56 +194,6 @@ const TICKET_TYPES = [
   { label: 'Donation', value: 'donation' },
 ];
 
-function getPalette(hex?: string | null) {
-  const fallbackHex = '#0e1626';
-  const effectiveHex = hex && hex.startsWith('#') ? hex : fallbackHex;
-  let c = effectiveHex.replace('#', '');
-  if (c.length === 3) c = c.split('').map((x) => x + x).join('');
-  const r = parseInt(c.substring(0, 2), 16) / 255;
-  const g = parseInt(c.substring(2, 4), 16) / 255;
-  const b = parseInt(c.substring(4, 6), 16) / 255;
-  const max = Math.max(r, g, b),
-    min = Math.min(r, g, b);
-  let h = 0,
-    s = 0,
-    l = (max + min) / 2;
-  if (max !== min) {
-    const d = max - min;
-    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r:
-        h = (g - b) / d + (g < b ? 6 : 0);
-        break;
-      case g:
-        h = (b - r) / d + 2;
-        break;
-      case b:
-        h = (r - g) / d + 4;
-        break;
-    }
-    h /= 6;
-  }
-  const deg = Math.round(h * 360);
-  const sat = Math.round(s * 100);
-
-  // If hex is already a dark tone (l <= 0.20), use the exact hex directly
-  const isAlreadyDark = l <= 0.20;
-  const pageBg = isAlreadyDark ? effectiveHex : `hsl(${deg}, ${sat}%, 11%)`;
-  const cardLightness = isAlreadyDark ? Math.min(22, Math.round(l * 100) + 4) : 15;
-  const cardBg = `hsl(${deg}, ${Math.round(sat * 0.85)}%, ${cardLightness}%)`;
-  const squircleBg = `hsl(${deg}, ${Math.round(sat * 0.8)}%, ${Math.max(10, cardLightness - 2)}%)`;
-  const cardBorder = `hsla(${deg}, ${sat}%, 35%, 0.25)`;
-  const footerBorder = `hsla(${deg}, ${sat}%, 25%, 0.35)`;
-
-  return {
-    pageBg,
-    cardBg,
-    squircleBg,
-    cardBorder,
-    footerBorder,
-  };
-}
-
 function CreateEventForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -277,6 +240,7 @@ function CreateEventForm() {
   const [isAutoColor, setIsAutoColor] = useState(!isEditMode);
   const [font, setFont] = useState('sans');
   const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
+  const [isFontPopoverOpen, setIsFontPopoverOpen] = useState(false);
 
   // Host Avatar State
   const [hostAvatar, setHostAvatar] = useState(
@@ -313,7 +277,13 @@ function CreateEventForm() {
 
   // Registration & Multiple Ticket Tiers
   const [requireApprovalGlobal, setRequireApprovalGlobal] = useState(false);
-  const [maxCapacity, setMaxCapacity] = useState<string>('100');
+  const [maxCapacity, setMaxCapacity] = useState<string>('');
+  const [isLocationOpen, setIsLocationOpen] = useState(false);
+  const [isDescriptionOpen, setIsDescriptionOpen] = useState(false);
+  const [isTicketsModalOpen, setIsTicketsModalOpen] = useState(false);
+  const [isMerchModalOpen, setIsMerchModalOpen] = useState(false);
+  const [isTimezonePopoverOpen, setIsTimezonePopoverOpen] = useState(false);
+  const [isCapacityPopoverOpen, setIsCapacityPopoverOpen] = useState(false);
   const [ticketTiers, setTicketTiers] = useState<TicketTier[]>([
     {
       id: 'tier-1',
@@ -492,29 +462,24 @@ function CreateEventForm() {
   }, []);
 
   // Compute dynamic palette
-  const palette = getPalette(tintColor);
+  const shellPalette = getPalette(tintColor, 'dark');
+  const palette = shellPalette;
   const { pageBg, cardBg, squircleBg, cardBorder } = palette;
 
-  // Sync navbar and body background seamlessly with create page's custom pageBg (like in EventDetailView)
+  // Sync navbar and body background seamlessly with the dark shell palette
   useEffect(() => {
-    document.documentElement.style.setProperty('--event-page-bg', pageBg);
+    document.documentElement.style.setProperty('--event-page-bg', shellPalette.pageBg);
     const prevBodyBg = document.body.style.backgroundColor;
-    document.body.style.backgroundColor = pageBg;
+    document.body.style.backgroundColor = shellPalette.pageBg;
 
     return () => {
       document.documentElement.style.removeProperty('--event-page-bg');
       document.body.style.backgroundColor = prevBodyBg;
     };
-  }, [pageBg]);
+  }, [shellPalette.pageBg]);
 
-  const fontClass =
-    font === 'serif'
-      ? 'font-style-serif'
-      : font === 'mono'
-        ? 'font-style-mono'
-        : font === 'grotesk'
-          ? 'font-style-grotesk'
-          : 'font-style-sans';
+  const fontClass = getFontClass(font);
+  const selectedFontOption = getFontOption(font);
 
   // Format Date for preview
   const formatDates = () => {
@@ -543,6 +508,66 @@ function CreateEventForm() {
   };
 
   const dateInfo = formatDates();
+
+  const formatDatePill = (isoLocal: string) => {
+    const d = new Date(isoLocal);
+    if (isNaN(d.getTime())) return 'Select date';
+    return d.toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  const formatTimePill = (isoLocal: string) => {
+    const d = new Date(isoLocal);
+    if (isNaN(d.getTime())) return '00:00 AM';
+    return d.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
+
+  const getDatePart = (isoLocal: string) => (isoLocal ? isoLocal.slice(0, 10) : '');
+  const getTimePart = (isoLocal: string) => (isoLocal && isoLocal.length >= 16 ? isoLocal.slice(11, 16) : '09:00');
+
+  const updateDatePart = (current: string, nextDate: string) => {
+    if (!nextDate) return current;
+    return `${nextDate}T${getTimePart(current)}`;
+  };
+
+  const updateTimePart = (current: string, nextTime: string) => {
+    if (!nextTime) return current;
+    return `${getDatePart(current) || new Date().toISOString().slice(0, 10)}T${nextTime}`;
+  };
+
+  const getTimezoneMeta = (tz: string) => {
+    const cityPart = tz.includes('/') ? tz.split('/').pop()?.replace(/_/g, ' ') || tz : tz;
+    for (const group of TIMEZONE_GROUPS) {
+      const found = group.items.find((i) => i.value === tz);
+      if (found) {
+        const match = found.label.match(/\(([^)]+)\)/);
+        return {
+          offset: match ? match[1] : 'UTC',
+          city: cityPart,
+        };
+      }
+    }
+    return { offset: 'GMT', city: cityPart };
+  };
+
+  const tzMeta = getTimezoneMeta(timezone);
+
+  const getTicketSummary = () => {
+    if (ticketTiers.length === 0) return 'Free';
+    if (ticketTiers.length === 1) {
+      const t = ticketTiers[0];
+      if (t.type !== 'paid' && t.type !== 'vip') return 'Free';
+      return t.price > 0 ? `${t.currency} ${t.price.toLocaleString()}` : 'Free';
+    }
+    return `${ticketTiers.length} tiers`;
+  };
 
   // Cover image file upload
   const handleCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -863,14 +888,14 @@ function CreateEventForm() {
 
   return (
     <div
-      className={`dark min-h-screen text-white antialiased selection:bg-white/20 ${fontClass}`}
-      style={{ backgroundColor: pageBg }}
+      className="dark min-h-screen text-white antialiased selection:bg-white/20"
+      style={{ backgroundColor: shellPalette.pageBg }}
     >
       {/* ================= STICKY TOP NAVIGATION & TOOLBAR ================= */}
       <div
         className="sticky top-11 z-40 w-full backdrop-blur-lg transition-colors duration-200 py-3 sm:py-2"
         style={{
-          backgroundColor: `color-mix(in srgb, ${pageBg} 60%, transparent)`,
+          backgroundColor: `color-mix(in srgb, ${shellPalette.pageBg} 60%, transparent)`,
         }}
       >
         <div className="max-w-4xl mx-auto px-4 sm:px-6">
@@ -1025,23 +1050,67 @@ function CreateEventForm() {
                 )}
               </div>
 
-              {/* Font Picker Selector */}
-              <div className="flex items-center rounded-full bg-white/10 p-0.5 border border-white/10 text-xs">
-                {FONT_OPTIONS.map((f) => (
+              {/* Font Picker Popover (shadcn/ui) */}
+              <Popover open={isFontPopoverOpen} onOpenChange={setIsFontPopoverOpen}>
+                <PopoverTrigger asChild>
                   <button
-                    key={f.id}
                     type="button"
-                    onClick={() => setFont(f.id)}
-                    className={`px-2 sm:px-3 py-1 rounded-full text-[11px] sm:text-xs font-medium transition-all ${font === f.id
-                      ? 'bg-white text-black font-semibold shadow-sm'
-                      : 'text-white/70 hover:text-white'
-                      }`}
-                    title={f.label}
+                    className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-medium text-white transition-all shadow-sm"
+                    title="Choose event typography"
                   >
-                    {f.name}
+                    <Type className="w-3.5 h-3.5 text-white/70 flex-shrink-0" />
+                    <span className={`max-w-[90px] truncate ${selectedFontOption.className}`}>
+                      {selectedFontOption.name}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-white/60 flex-shrink-0" />
                   </button>
-                ))}
-              </div>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  className="w-72 p-2 rounded-2xl border-white/15 bg-[#141a24] text-white shadow-2xl"
+                >
+                  <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                    Event Font
+                  </div>
+                  <div className="max-h-72 overflow-y-auto space-y-1 pr-1">
+                    {FONT_OPTIONS.map((f) => {
+                      const active = font === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => {
+                            setFont(f.id);
+                            setIsFontPopoverOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                            active
+                              ? 'bg-white/15 text-white'
+                              : 'text-white/80 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-8 h-8 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center text-sm font-bold flex-shrink-0 ${f.className}`}
+                            >
+                              Aa
+                            </span>
+                            <div className="min-w-0">
+                              <div className={`text-xs font-semibold truncate ${f.className}`}>
+                                {f.name}
+                              </div>
+                              <div className="text-[10px] text-white/50 truncate">
+                                {f.label}
+                              </div>
+                            </div>
+                          </div>
+                          {active && <Check className="w-4 h-4 text-blue-400 flex-shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </PopoverContent>
+              </Popover>
 
               {/* Desktop Action button */}
               <div className="hidden sm:flex items-center gap-2">
@@ -1094,6 +1163,7 @@ function CreateEventForm() {
           </div>
         )}
 
+        <div className={fontClass}>
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12 items-start">
           {/* ================= LEFT COLUMN (Poster, Hosted By, Calendar, Category, Attendees) ================= */}
           <div className="md:col-span-5 space-y-6">
@@ -1282,578 +1352,392 @@ function CreateEventForm() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.preventDefault();
                 }}
-                placeholder="Name Your Event..."
+                placeholder="Event Name"
                 className="w-full text-2xl sm:text-4xl font-extrabold text-white placeholder-white/30 bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none tracking-tight leading-tight pb-1 transition-all resize-none overflow-y-auto"
                 autoFocus={!isEditMode}
               />
-              <p className="text-[11px] text-white/40">
-                Type directly to name your event.
-              </p>
             </div>
 
-            {/* Date & Time Row Card */}
-            <div
-              className="p-4 sm:p-5 rounded-2xl border transition-all"
-              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-            >
-              <div className="flex items-start gap-4">
-                {/* Date Squircle Badge */}
-                <div
-                  className="w-12 h-12 rounded-xl flex flex-col items-center justify-center flex-shrink-0 border border-white/10 shadow-inner"
-                  style={{ backgroundColor: squircleBg }}
-                >
-                  <span className="text-[10px] font-bold tracking-wider text-red-400 leading-none">
-                    {dateInfo.month}
-                  </span>
-                  <span className="text-base font-extrabold text-white leading-none mt-1">
-                    {dateInfo.day}
-                  </span>
+            {/* Date & Time + Timezone Row */}
+            <div className="flex flex-col sm:flex-row gap-2.5 items-stretch">
+              {/* Start & End Card */}
+              <div
+                className="flex-1 rounded-2xl border px-4 py-3 flex items-stretch gap-3"
+                style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              >
+                {/* Dotted Connector */}
+                <div className="flex flex-col items-center justify-between py-2.5">
+                  <span className="w-2 h-2 rounded-full bg-white/50 flex-shrink-0" />
+                  <span className="w-px flex-1 border-l border-dashed border-white/25 my-1" />
+                  <span className="w-2 h-2 rounded-full border border-white/50 flex-shrink-0" />
                 </div>
 
-                {/* Date Details & Inputs */}
-                <div className="flex-1 space-y-3">
-                  <div>
-                    <div className="text-sm font-bold text-white">
-                      {dateInfo.fullDate}
-                    </div>
-                    <div className="text-xs text-white/60">
-                      {dateInfo.timeRange} ({timezone})
-                    </div>
-                  </div>
-
-                  {/* Inline Date/Time pickers */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs">
-                    <div>
-                      <label className="text-[11px] text-white/50 block mb-1">Start Time</label>
-                      <input
-                        type="datetime-local"
-                        value={startAt}
-                        onChange={(e) => setStartAt(e.target.value)}
-                        className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-white/30"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] text-white/50 block mb-1">End Time</label>
-                      <input
-                        type="datetime-local"
-                        value={endAt}
-                        onChange={(e) => setEndAt(e.target.value)}
-                        className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-white/30"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Timezone picker */}
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1 text-xs text-white/60">
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Clock className="w-3.5 h-3.5 text-white/40" />
-                      <span>Timezone:</span>
-                    </div>
-                    <div className="w-full sm:w-64">
-                      <Select value={timezone} onValueChange={(val) => setTimezone(val)}>
-                        <SelectTrigger className="w-full h-8 text-xs bg-white/[0.05] border-white/10 text-white rounded-xl">
-                          <SelectValue placeholder="Select a timezone" />
-                        </SelectTrigger>
-                        <SelectContent className="max-h-80 bg-[#141a24] border-white/10 text-white">
-                          {TIMEZONE_GROUPS.map((group) => (
-                            <SelectGroup key={group.name}>
-                              <SelectLabel>{group.name}</SelectLabel>
-                              {group.items.map((item) => (
-                                <SelectItem key={item.value} value={item.value}>
-                                  {item.label}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Location Row Card */}
-            <div
-              className="p-4 sm:p-5 rounded-2xl border transition-all"
-              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-            >
-              <div className="flex items-start gap-4">
-                {/* MapPin Squircle Badge */}
-                <div
-                  className="w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 border border-white/10 shadow-inner"
-                  style={{ backgroundColor: squircleBg }}
-                >
-                  <MapPin className="w-5 h-5 text-red-400" />
-                </div>
-
-                {/* Location Details & Mode Switch */}
-                <div className="flex-1 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-bold text-white">
-                        {locationType === 'online' ? 'Online Virtual Event' : address || 'Set Event Location'}
-                      </div>
-                      <div className="text-xs text-white/60">
-                        {locationType === 'online' ? 'Link provided to confirmed guests' : city || 'Jakarta, Indonesia'}
-                      </div>
-                    </div>
-
-                    {/* Mode Toggle Pills */}
-                    <div className="flex items-center rounded-xl bg-white/10 p-0.5 border border-white/10 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setLocationType('offline')}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${locationType === 'offline' ? 'bg-white text-black' : 'text-white/70 hover:text-white'
-                          }`}
-                      >
-                        On Site
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLocationType('online')}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${locationType === 'online' ? 'bg-white text-black' : 'text-white/70 hover:text-white'
-                          }`}
-                      >
-                        Online
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Location Inputs */}
-                  {locationType === 'offline' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs">
-                      <div>
-                        <label className="text-[11px] text-white/50 block mb-1">Venue / Address</label>
+                <div className="flex-1 space-y-2">
+                  {/* Start Row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-white/80">Start</span>
+                    <div className="inline-flex items-center rounded-lg overflow-hidden bg-white/[0.08] border border-white/[0.06] divide-x divide-white/10">
+                      <label className="relative px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/10 cursor-pointer transition-colors">
+                        <span>{formatDatePill(startAt)}</span>
                         <input
-                          type="text"
-                          value={address}
-                          onChange={(e) => setAddress(e.target.value)}
-                          placeholder="e.g. Senayan City Mall"
-                          className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-white/30"
+                          type="date"
+                          value={getDatePart(startAt)}
+                          onChange={(e) => setStartAt(updateDatePart(startAt, e.target.value))}
+                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          aria-label="Start date"
                         />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-white/50 block mb-1">City / Region</label>
+                      </label>
+                      <label className="relative px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/10 cursor-pointer transition-colors tabular-nums">
+                        <span>{formatTimePill(startAt)}</span>
                         <input
-                          type="text"
-                          value={city}
-                          onChange={(e) => setCity(e.target.value)}
-                          placeholder="e.g. Jakarta"
-                          className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-white/30"
+                          type="time"
+                          value={getTimePart(startAt)}
+                          onChange={(e) => setStartAt(updateTimePart(startAt, e.target.value))}
+                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          aria-label="Start time"
                         />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="pt-2 border-t border-white/10 text-xs">
-                      <label className="text-[11px] text-white/50 block mb-1">Virtual Stream / Meeting Link</label>
-                      <input
-                        type="url"
-                        value={virtualUrl}
-                        onChange={(e) => setVirtualUrl(e.target.value)}
-                        placeholder="e.g. https://meet.google.com/xyz or Zoom link"
-                        className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-white/30"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Registration & Tickets Setup Card */}
-            <div
-              className="p-5 sm:p-6 rounded-2xl border transition-all space-y-4"
-              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-            >
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    {/* <TicketIcon className="w-4 h-4 text-emerald-400" /> */}
-                    <span>Registration & Ticket Tiers</span>
-                  </h3>
-                  <p className="text-xs text-white/50">
-                    Setup ticket pricing, approval rules, and guest capacities
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAddTicketTier}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-semibold text-white transition-all flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tickets</span>
-                </button>
-              </div>
-
-              {/* Ticket Tiers List */}
-              <div className="space-y-3">
-                {ticketTiers.map((ticket) => (
-                  <div
-                    key={ticket.id}
-                    className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex-1">
-                        <input
-                          type="text"
-                          value={ticket.name}
-                          onChange={(e) => handleUpdateTicketTier(ticket.id, { name: e.target.value })}
-                          className="w-full font-bold text-sm bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none text-white"
-                          placeholder="Ticket Name (e.g. General Admission)"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {/* Ticket Type Select */}
-                        <div className="w-36">
-                          <Select
-                            value={ticket.type}
-                            onValueChange={(val) => handleUpdateTicketTier(ticket.id, { type: val as any })}
-                          >
-                            <SelectTrigger className="w-full h-7 text-xs bg-black/50 border-white/15 text-white rounded-lg px-2">
-                              <SelectValue placeholder="Select type" />
-                            </SelectTrigger>
-                            <SelectContent className="w-44 bg-[#141a24] border border-white/10 text-white">
-                              {TICKET_TYPES.map((type) => (
-                                <SelectItem key={type.value} value={type.value}>
-                                  {type.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        {ticketTiers.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTicketTier(ticket.id)}
-                            className="p-1 text-white/40 hover:text-red-400 transition-colors"
-                            title="Remove ticket tier"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Price & Capacity Inputs */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-                      {ticket.type === 'paid' || ticket.type === 'vip' ? (
-                        <div>
-                          <label className="text-[10px] text-white/50 block mb-1">Price ({ticket.currency})</label>
-                          <input
-                            type="number"
-                            min="0"
-                            value={ticket.price}
-                            onChange={(e) => handleUpdateTicketTier(ticket.id, { price: Number(e.target.value) })}
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
-                          />
-                        </div>
-                      ) : (
-                        <div>
-                          <label className="text-[10px] text-white/50 block mb-1">Price</label>
-                          <div className="text-emerald-400 font-bold text-xs py-1.5">Free</div>
-                        </div>
-                      )}
-
-                      <div>
-                        <label className="text-[10px] text-white/50 block mb-1">Capacity</label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={ticket.capacity}
-                          onChange={(e) => handleUpdateTicketTier(ticket.id, { capacity: e.target.value })}
-                          placeholder="Unlimited"
-                          className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-end gap-2 pt-4 sm:pt-0">
-                        <label className="text-[11px] text-white/60 cursor-pointer flex items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={ticket.requireApproval}
-                            onChange={(e) => handleUpdateTicketTier(ticket.id, { requireApproval: e.target.checked })}
-                            className="rounded bg-white/10 border-white/20 text-blue-500"
-                          />
-                          <span>Waitlist / Approval</span>
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Ticket description */}
-                    <input
-                      type="text"
-                      value={ticket.description}
-                      onChange={(e) => handleUpdateTicketTier(ticket.id, { description: e.target.value })}
-                      placeholder="Brief note about what this ticket includes..."
-                      className="w-full text-xs text-white/70 bg-transparent border-b border-transparent hover:border-white/10 focus:border-white/30 focus:outline-none placeholder-white/30"
-                    />
-
-                    {/* Sale Start & End Dates (Presale Support) */}
-                    <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-white/50">
-                        <span className="flex items-center gap-1 font-medium text-white/70">
-                          <Clock className="w-3 h-3 text-amber-400" />
-                          <span>Sale Window (Presale / Early Bird)</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateTicketTier(ticket.id, {
-                              saleStartAt: startAt,
-                              saleEndAt: endAt,
-                            })
-                          }
-                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                        >
-                          Follow Event Dates
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        <div>
-                          <label className="text-[10px] text-white/40 block mb-0.5">Sale Starts</label>
-                          <input
-                            type="datetime-local"
-                            value={ticket.saleStartAt || startAt}
-                            onChange={(e) =>
-                              handleUpdateTicketTier(ticket.id, { saleStartAt: e.target.value })
-                            }
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1 text-white text-[11px] focus:outline-none"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-white/40 block mb-0.5">Sale Ends</label>
-                          <input
-                            type="datetime-local"
-                            value={ticket.saleEndAt || endAt}
-                            onChange={(e) =>
-                              handleUpdateTicketTier(ticket.id, { saleEndAt: e.target.value })
-                            }
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1 text-white text-[11px] focus:outline-none"
-                          />
-                        </div>
-                      </div>
+                      </label>
                     </div>
                   </div>
-                ))}
-              </div>
 
-              {/* Global Approval Switch */}
-              <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-white/80">
-                <div>
-                  <span className="font-semibold block text-white">Require Approval for all tickets</span>
-                  <span className="text-[11px] text-white/50">Guests will join a waitlist and receive an invite upon your approval</span>
+                  {/* End Row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-white/80">End</span>
+                    <div className="inline-flex items-center rounded-lg overflow-hidden bg-white/[0.08] border border-white/[0.06] divide-x divide-white/10">
+                      <label className="relative px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/10 cursor-pointer transition-colors">
+                        <span>{formatDatePill(endAt)}</span>
+                        <input
+                          type="date"
+                          value={getDatePart(endAt)}
+                          onChange={(e) => setEndAt(updateDatePart(endAt, e.target.value))}
+                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          aria-label="End date"
+                        />
+                      </label>
+                      <label className="relative px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/10 cursor-pointer transition-colors tabular-nums">
+                        <span>{formatTimePill(endAt)}</span>
+                        <input
+                          type="time"
+                          value={getTimePart(endAt)}
+                          onChange={(e) => setEndAt(updateTimePart(endAt, e.target.value))}
+                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          aria-label="End time"
+                        />
+                      </label>
+                    </div>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={requireApprovalGlobal}
-                  onChange={(e) => setRequireApprovalGlobal(e.target.checked)}
-                  className="w-4 h-4 rounded bg-white/10 border-white/20 text-blue-500 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {/* ================= EVENT MERCHANDISE SECTION ================= */}
-            <div
-              className="p-4 sm:p-5 rounded-2xl border space-y-4 shadow-xl backdrop-blur-sm"
-              style={{
-                backgroundColor: cardBg,
-                borderColor: cardBorder,
-              }}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                    {/* <Sparkles className="w-4 h-4 text-amber-400" /> */}
-                    <span>Event Merchandise & Add-ons</span>
-                  </h3>
-                  <p className="text-xs text-white/50">
-                    Offer official merchandise or optional add-ons to your attendees
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAddMerchandise}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-semibold text-white transition-all flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Item</span>
-                </button>
               </div>
 
-              {merchandises.length === 0 ? (
-                <div className="py-6 text-center border border-dashed border-white/10 rounded-xl space-y-2">
-                  <p className="text-xs text-white/40">No merchandise added yet</p>
+              {/* Timezone Card Popover */}
+              <Popover open={isTimezonePopoverOpen} onOpenChange={setIsTimezonePopoverOpen}>
+                <PopoverTrigger asChild>
                   <button
                     type="button"
-                    onClick={handleAddMerchandise}
-                    className="text-xs font-semibold text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
+                    className="sm:w-36 rounded-2xl border px-3.5 py-3 text-left flex flex-row sm:flex-col items-center sm:items-start justify-between sm:justify-center gap-2 sm:gap-1 transition-colors hover:bg-white/[0.04]"
+                    style={{ backgroundColor: cardBg, borderColor: cardBorder }}
                   >
-                    <Plus className="w-3 h-3" />
-                    <span>Add your first merchandise item</span>
+                    <Globe className="w-4 h-4 text-white/60 flex-shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-white truncate">{tzMeta.offset}</div>
+                      <div className="text-[11px] text-white/60 truncate">{tzMeta.city}</div>
+                    </div>
                   </button>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {merchandises.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        {/* Item Photo thumbnail (Clickable upload) */}
-                        <label
-                          htmlFor={`merch-file-${item.id}`}
-                          className="w-16 h-16 rounded-xl bg-white/[0.04] border border-white/10 hover:border-white/30 overflow-hidden flex-shrink-0 relative group cursor-pointer transition-all flex flex-col items-center justify-center text-center shadow-sm"
-                          title="Click to upload merchandise photo"
-                        >
-                          {item.imageUrl ? (
-                            <>
-                              <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
-                              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white gap-0.5">
-                                <Camera className="w-4 h-4" />
-                                <span className="text-[9px] font-semibold">Change</span>
-                              </div>
-                            </>
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-white/40 group-hover:text-white group-hover:bg-white/[0.06] transition-all p-1">
-                              <Camera className="w-4 h-4 mb-0.5" />
-                              <span className="text-[9px] font-medium leading-none">Upload</span>
-                            </div>
-                          )}
-                          <input
-                            id={`merch-file-${item.id}`}
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => handleMerchandiseImageUpload(item.id, e)}
-                            className="hidden"
-                          />
-                        </label>
-
-                        <div className="flex-1 space-y-1.5 min-w-0">
-                          <input
-                            type="text"
-                            value={item.name}
-                            onChange={(e) => handleUpdateMerchandise(item.id, { name: e.target.value })}
-                            placeholder="Item Name (e.g. Official T-Shirt)"
-                            className="w-full font-bold text-sm bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none text-white"
-                          />
-                          <input
-                            type="text"
-                            value={item.description}
-                            onChange={(e) => handleUpdateMerchandise(item.id, { description: e.target.value })}
-                            placeholder="Description (e.g. 100% Cotton, sizes S-XL)"
-                            className="w-full text-xs text-white/70 bg-transparent border-b border-transparent hover:border-white/10 focus:border-white/30 focus:outline-none placeholder-white/30"
-                          />
-
-                          {/* Upload button & Clear */}
-                          <div className="flex items-center gap-2 pt-0.5">
-                            <label
-                              htmlFor={`merch-file-${item.id}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-white/70 hover:text-white cursor-pointer transition-colors"
-                            >
-                              <Upload className="w-3 h-3" />
-                              <span>{item.imageUrl ? 'Change Photo' : 'Upload Photo'}</span>
-                            </label>
-                            {item.imageUrl && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateMerchandise(item.id, { imageUrl: '' })}
-                                className="text-[10px] text-white/40 hover:text-red-400 transition-colors"
-                              >
-                                Remove Photo
-                              </button>
-                            )}
-                          </div>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  className="w-72 p-2 rounded-2xl border-white/15 bg-[#141a24] text-white shadow-2xl"
+                >
+                  <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-white/50">
+                    Timezone
+                  </div>
+                  <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                    {TIMEZONE_GROUPS.map((group) => (
+                      <div key={group.name} className="space-y-0.5">
+                        <div className="px-2 py-1 text-[10px] font-semibold text-white/40 uppercase tracking-wider">
+                          {group.name}
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMerchandise(item.id)}
-                          className="p-1 text-white/40 hover:text-red-400 transition-colors flex-shrink-0"
-                          title="Remove item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Price, Stock & Photo URL */}
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs pt-1">
-                        <div>
-                          <label className="text-[10px] text-white/50 block mb-1">Price ({item.currency})</label>
-                          <input
-                            type="number"
-                            min="0"
-                            value={item.price}
-                            onChange={(e) => handleUpdateMerchandise(item.id, { price: Number(e.target.value) })}
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-white/50 block mb-1">Stock Limit</label>
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.stock}
-                            onChange={(e) => handleUpdateMerchandise(item.id, { stock: e.target.value })}
-                            placeholder="Unlimited"
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
-                          />
-                        </div>
-                        <div className="col-span-2 sm:col-span-1">
-                          <label className="text-[10px] text-white/50 block mb-1">Photo URL</label>
-                          <input
-                            type="url"
-                            value={item.imageUrl}
-                            onChange={(e) => handleUpdateMerchandise(item.id, { imageUrl: e.target.value })}
-                            placeholder="https://..."
-                            className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Quick Presets for Photo */}
-                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                        <span className="text-[10px] text-white/40">Presets:</span>
-                        {[
-                          { label: '👕 T-Shirt', url: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=600&auto=format&fit=crop&q=80' },
-                          { label: '👜 Tote Bag', url: 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=600&auto=format&fit=crop&q=80' },
-                          { label: '🧢 Cap', url: 'https://images.unsplash.com/photo-1588850561407-ed78c282e89b?w=600&auto=format&fit=crop&q=80' },
-                          { label: '🥤 Tumbler', url: 'https://images.unsplash.com/photo-1602143407151-7111542de6e8?w=600&auto=format&fit=crop&q=80' },
-                        ].map((preset) => (
+                        {group.items.map((item) => (
                           <button
-                            key={preset.label}
+                            key={item.value}
                             type="button"
-                            onClick={() => handleUpdateMerchandise(item.id, { imageUrl: preset.url })}
-                            className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 hover:bg-white/10 text-white/70 hover:text-white transition-all border border-white/5"
+                            onClick={() => {
+                              setTimezone(item.value);
+                              setIsTimezonePopoverOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors ${
+                              timezone === item.value
+                                ? 'bg-white/15 text-white font-semibold'
+                                : 'text-white/80 hover:bg-white/10 hover:text-white'
+                            }`}
                           >
-                            {preset.label}
+                            <span className="truncate">{item.label}</span>
+                            {timezone === item.value && <Check className="w-3.5 h-3.5 text-blue-400 flex-shrink-0" />}
                           </button>
                         ))}
                       </div>
+                    ))}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            </div>
+
+            {/* Add Event Location Row */}
+            <div
+              className="rounded-2xl border overflow-hidden transition-all"
+              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsLocationOpen((prev) => !prev)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <MapPin className="w-4 h-4 text-white/60 mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-white truncate">
+                      {locationType === 'online'
+                        ? virtualUrl || 'Online Virtual Event'
+                        : address || 'Add Event Location'}
                     </div>
-                  ))}
+                    <div className="text-xs text-white/50 truncate">
+                      {locationType === 'online'
+                        ? 'Virtual meeting link'
+                        : city
+                          ? city
+                          : 'Offline location or virtual link'}
+                    </div>
+                  </div>
+                </div>
+                <Pencil className="w-3.5 h-3.5 text-white/40 flex-shrink-0" />
+              </button>
+
+              {isLocationOpen && (
+                <div className="px-4 pb-4 pt-3 border-t border-white/10 space-y-3">
+                  <div className="inline-flex items-center rounded-lg bg-white/10 p-0.5 border border-white/10 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setLocationType('offline')}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                        locationType === 'offline' ? 'bg-white text-black' : 'text-white/70 hover:text-white'
+                      }`}
+                    >
+                      Offline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLocationType('online')}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                        locationType === 'online' ? 'bg-white text-black' : 'text-white/70 hover:text-white'
+                      }`}
+                    >
+                      Virtual
+                    </button>
+                  </div>
+
+                  {locationType === 'offline' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                      <input
+                        type="text"
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        placeholder="Venue / Address"
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs placeholder:text-white/40 focus:outline-none focus:border-white/30"
+                      />
+                      <input
+                        type="text"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="City (e.g. Jakarta)"
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs placeholder:text-white/40 focus:outline-none focus:border-white/30"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      type="url"
+                      value={virtualUrl}
+                      onChange={(e) => setVirtualUrl(e.target.value)}
+                      placeholder="https://meet.google.com/..."
+                      className="w-full bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-white text-xs placeholder:text-white/40 focus:outline-none focus:border-white/30"
+                    />
+                  )}
                 </div>
               )}
             </div>
 
-            {/* About Event Description Card (Inline Textarea) */}
-            <div className="space-y-2 pt-2">
-              <h3 className="text-xs font-semibold text-white/50">About Event</h3>
-              <textarea
-                rows={7}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Write about your event... What's on the agenda? Who are the guest speakers? What should attendees bring?"
-                className="w-full bg-white/[0.03] border border-white/10 rounded-2xl p-4 text-sm text-white/90 placeholder-white/40 focus:outline-none focus:border-white/30 leading-relaxed resize-y"
-              />
-              <p className="text-[11px] text-white/40">
-                Supports markdown and multi-line formatting.
-              </p>
+            {/* Add Description Row */}
+            <div
+              className="rounded-2xl border overflow-hidden transition-all"
+              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+            >
+              <button
+                type="button"
+                onClick={() => setIsDescriptionOpen((prev) => !prev)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <AlignLeft className="w-4 h-4 text-white/60 flex-shrink-0" />
+                  <span className={`text-sm font-medium truncate ${description ? 'text-white' : 'text-white/80'}`}>
+                    {description ? description : 'Add Description'}
+                  </span>
+                </div>
+                <Pencil className="w-3.5 h-3.5 text-white/40 flex-shrink-0" />
+              </button>
+
+              {isDescriptionOpen && (
+                <div className="px-4 pb-4 pt-3 border-t border-white/10 space-y-1.5">
+                  <textarea
+                    rows={5}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Who should come? What's the event about?"
+                    className="w-full bg-white/[0.05] border border-white/10 rounded-xl p-3 text-sm text-white/90 placeholder:text-white/40 focus:outline-none focus:border-white/30 leading-relaxed resize-y"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Event Options Section */}
+            <div className="space-y-2 pt-1">
+              <h3 className="text-xs font-medium text-white/60 px-1">Event Options</h3>
+              <div
+                className="rounded-2xl border divide-y divide-white/[0.08] overflow-hidden"
+                style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              >
+                {/* Ticket Price / Tiers Row */}
+                <button
+                  type="button"
+                  onClick={() => setIsTicketsModalOpen(true)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Ticket className="w-4 h-4 text-white/60 flex-shrink-0" />
+                    <span className="text-sm font-medium text-white">Ticket Price</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-sm text-white/60 flex-shrink-0">
+                    <span>{getTicketSummary()}</span>
+                    <Pencil className="w-3.5 h-3.5 text-white/40" />
+                  </div>
+                </button>
+
+                {/* Merchandise Row */}
+                <button
+                  type="button"
+                  onClick={() => setIsMerchModalOpen(true)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ShoppingBag className="w-4 h-4 text-white/60 flex-shrink-0" />
+                    <span className="text-sm font-medium text-white">Merchandise</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-sm text-white/60 flex-shrink-0">
+                    <span>
+                      {merchandises.length === 0
+                        ? 'None'
+                        : `${merchandises.length} ${merchandises.length === 1 ? 'item' : 'items'}`}
+                    </span>
+                    <Pencil className="w-3.5 h-3.5 text-white/40" />
+                  </div>
+                </button>
+
+                {/* Require Approval Row */}
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <Lock className="w-4 h-4 text-white/60 flex-shrink-0" />
+                    <span className="text-sm font-medium text-white">Require Approval</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={requireApprovalGlobal}
+                    onClick={() => setRequireApprovalGlobal((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-10 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none ${
+                      requireApprovalGlobal ? 'bg-emerald-500' : 'bg-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                        requireApprovalGlobal ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Capacity Row */}
+                <Popover open={isCapacityPopoverOpen} onOpenChange={setIsCapacityPopoverOpen}>
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.03] transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ArrowUpToLine className="w-4 h-4 text-white/60 flex-shrink-0" />
+                        <span className="text-sm font-medium text-white">Capacity</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-sm text-white/60 flex-shrink-0">
+                        <span>{maxCapacity ? maxCapacity : 'Unlimited'}</span>
+                        <Pencil className="w-3.5 h-3.5 text-white/40" />
+                      </div>
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-64 p-3.5 rounded-2xl border-white/15 bg-[#141a24] text-white shadow-2xl space-y-3"
+                  >
+                    <div className="text-xs font-semibold text-white/80">Max Capacity</div>
+                    <input
+                      type="number"
+                      min="1"
+                      value={maxCapacity}
+                      onChange={(e) => setMaxCapacity(e.target.value)}
+                      placeholder="Unlimited"
+                      className="w-full bg-white/[0.06] border border-white/15 rounded-xl px-3 py-2 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-white/40"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMaxCapacity('');
+                          setIsCapacityPopoverOpen(false);
+                        }}
+                        className="text-xs text-white/60 hover:text-white transition-colors"
+                      >
+                        Set Unlimited
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsCapacityPopoverOpen(false)}
+                        className="px-3 py-1 rounded-lg bg-white text-black text-xs font-semibold hover:bg-white/90"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+            </div>
+
+            {/* Bottom Primary Submit Button */}
+            <div className="pt-2">
+              <button
+                type="button"
+                data-primary-cta="true"
+                onClick={handleSubmit}
+                disabled={isSubmitting || isDeleting}
+                className="w-full h-11 rounded-xl bg-white text-black font-semibold text-sm hover:bg-white/90 active:scale-[0.99] transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isSubmitting ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                    <span>{isEditMode ? 'Saving...' : 'Creating...'}</span>
+                  </>
+                ) : (
+                  <span>{isEditMode ? 'Save Changes' : 'Create Event'}</span>
+                )}
+              </button>
             </div>
           </div>
+        </div>
         </div>
       </div>
 
@@ -2294,6 +2178,309 @@ function CreateEventForm() {
         accept="image/*"
         className="hidden"
       />
+
+      {/* Tickets Settings Dialog */}
+      <Dialog open={isTicketsModalOpen} onOpenChange={setIsTicketsModalOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl border-white/10 bg-[#11141c] text-white p-6 shadow-2xl">
+          <DialogHeader className="space-y-1 text-left">
+            <DialogTitle className="text-base font-semibold text-white">Tickets</DialogTitle>
+            <DialogDescription className="text-xs text-white/50">
+              Configure ticket tiers, pricing, capacity, and sale windows.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 pt-2">
+            {ticketTiers.map((ticket) => (
+              <div
+                key={ticket.id}
+                className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <input
+                    type="text"
+                    value={ticket.name}
+                    onChange={(e) => handleUpdateTicketTier(ticket.id, { name: e.target.value })}
+                    className="flex-1 font-semibold text-sm bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none text-white"
+                    placeholder="Ticket Name (e.g. General Admission)"
+                  />
+                  <div className="flex items-center gap-2">
+                    <div className="w-36">
+                      <Select
+                        value={ticket.type}
+                        onValueChange={(val) => handleUpdateTicketTier(ticket.id, { type: val as any })}
+                      >
+                        <SelectTrigger className="w-full h-8 text-xs bg-white/[0.06] border-white/15 text-white rounded-lg px-2">
+                          <SelectValue placeholder="Select type" />
+                        </SelectTrigger>
+                        <SelectContent className="w-44 bg-[#141a24] border border-white/10 text-white">
+                          {TICKET_TYPES.map((type) => (
+                            <SelectItem key={type.value} value={type.value}>
+                              {type.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {ticketTiers.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTicketTier(ticket.id)}
+                        className="p-1 text-white/40 hover:text-red-400 transition-colors"
+                        title="Remove ticket tier"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  {ticket.type === 'paid' || ticket.type === 'vip' ? (
+                    <div>
+                      <label className="text-[10px] text-white/50 block mb-1">Price ({ticket.currency})</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={ticket.price}
+                        onChange={(e) => handleUpdateTicketTier(ticket.id, { price: Number(e.target.value) })}
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-[10px] text-white/50 block mb-1">Price</label>
+                      <div className="text-emerald-400 font-semibold text-xs py-1.5">Free</div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-[10px] text-white/50 block mb-1">Capacity</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={ticket.capacity}
+                      onChange={(e) => handleUpdateTicketTier(ticket.id, { capacity: e.target.value })}
+                      placeholder="Unlimited"
+                      className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="col-span-2 sm:col-span-1 flex items-end pb-1.5">
+                    <label className="text-[11px] text-white/70 cursor-pointer flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={ticket.requireApproval}
+                        onChange={(e) => handleUpdateTicketTier(ticket.id, { requireApproval: e.target.checked })}
+                        className="rounded bg-white/10 border-white/20 text-blue-500"
+                      />
+                      <span>Require approval</span>
+                    </label>
+                  </div>
+                </div>
+
+                <input
+                  type="text"
+                  value={ticket.description}
+                  onChange={(e) => handleUpdateTicketTier(ticket.id, { description: e.target.value })}
+                  placeholder="Brief note about what this ticket includes..."
+                  className="w-full text-xs text-white/70 bg-transparent border-b border-transparent hover:border-white/10 focus:border-white/30 focus:outline-none placeholder:text-white/30"
+                />
+
+                <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-white/50">
+                    <span>Sale Window</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateTicketTier(ticket.id, {
+                          saleStartAt: startAt,
+                          saleEndAt: endAt,
+                        })
+                      }
+                      className="text-[10px] text-blue-400 hover:text-blue-300"
+                    >
+                      Follow Event Dates
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <input
+                      type="datetime-local"
+                      value={ticket.saleStartAt || startAt}
+                      onChange={(e) => handleUpdateTicketTier(ticket.id, { saleStartAt: e.target.value })}
+                      className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1 text-white text-[11px] focus:outline-none"
+                    />
+                    <input
+                      type="datetime-local"
+                      value={ticket.saleEndAt || endAt}
+                      onChange={(e) => handleUpdateTicketTier(ticket.id, { saleEndAt: e.target.value })}
+                      className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1 text-white text-[11px] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddTicketTier}
+                className="rounded-lg border-white/15 bg-white/5 text-white hover:bg-white/10 gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Tier</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsTicketsModalOpen(false)}
+                className="rounded-lg bg-white text-black hover:bg-white/90"
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Merchandise Settings Dialog */}
+      <Dialog open={isMerchModalOpen} onOpenChange={setIsMerchModalOpen}>
+        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto rounded-2xl border-white/10 bg-[#11141c] text-white p-6 shadow-2xl">
+          <DialogHeader className="space-y-1 text-left">
+            <DialogTitle className="text-base font-semibold text-white">Merchandise & Add-ons</DialogTitle>
+            <DialogDescription className="text-xs text-white/50">
+              Offer optional merchandise or add-ons to your attendees.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 pt-2">
+            {merchandises.length === 0 ? (
+              <div className="py-8 text-center border border-dashed border-white/10 rounded-xl space-y-2">
+                <p className="text-xs text-white/50">No merchandise added yet</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddMerchandise}
+                  className="rounded-lg border-white/15 bg-white/5 text-white hover:bg-white/10 gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Item</span>
+                </Button>
+              </div>
+            ) : (
+              merchandises.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <label
+                      htmlFor={`merch-file-${item.id}`}
+                      className="w-14 h-14 rounded-xl bg-white/[0.04] border border-white/10 hover:border-white/30 overflow-hidden flex-shrink-0 relative group cursor-pointer flex flex-col items-center justify-center text-center"
+                    >
+                      {item.imageUrl ? (
+                        <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <Camera className="w-4 h-4 text-white/40" />
+                      )}
+                      <input
+                        id={`merch-file-${item.id}`}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleMerchandiseImageUpload(item.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <div className="flex-1 space-y-1.5 min-w-0">
+                      <input
+                        type="text"
+                        value={item.name}
+                        onChange={(e) => handleUpdateMerchandise(item.id, { name: e.target.value })}
+                        placeholder="Item Name (e.g. Official T-Shirt)"
+                        className="w-full font-semibold text-sm bg-transparent border-b border-transparent hover:border-white/20 focus:border-white/50 focus:outline-none text-white"
+                      />
+                      <input
+                        type="text"
+                        value={item.description}
+                        onChange={(e) => handleUpdateMerchandise(item.id, { description: e.target.value })}
+                        placeholder="Description (e.g. 100% Cotton, sizes S-XL)"
+                        className="w-full text-xs text-white/70 bg-transparent border-b border-transparent hover:border-white/10 focus:border-white/30 focus:outline-none placeholder:text-white/30"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveMerchandise(item.id)}
+                      className="p-1 text-white/40 hover:text-red-400 transition-colors flex-shrink-0"
+                      title="Remove item"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <label className="text-[10px] text-white/50 block mb-1">Price ({item.currency})</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={item.price}
+                        onChange={(e) => handleUpdateMerchandise(item.id, { price: Number(e.target.value) })}
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-white/50 block mb-1">Stock</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={item.stock}
+                        onChange={(e) => handleUpdateMerchandise(item.id, { stock: e.target.value })}
+                        placeholder="Unlimited"
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="text-[10px] text-white/50 block mb-1">Photo URL</label>
+                      <input
+                        type="url"
+                        value={item.imageUrl}
+                        onChange={(e) => handleUpdateMerchandise(item.id, { imageUrl: e.target.value })}
+                        placeholder="https://..."
+                        className="w-full bg-white/[0.05] border border-white/10 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddMerchandise}
+                className="rounded-lg border-white/15 bg-white/5 text-white hover:bg-white/10 gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Item</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsMerchModalOpen(false)}
+                className="rounded-lg bg-white text-black hover:bg-white/90"
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Event Confirmation Dialog */}
       <Dialog open={isDeleteDialogOpen} onOpenChange={(open) => !isDeleting && setIsDeleteDialogOpen(open)}>
