@@ -23,7 +23,7 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password?: string) => Promise<void>;
   signup: (name: string, email: string, password?: string) => Promise<{ requiresOtp: boolean }>;
-  verifySignupOtp: (email: string, otp: string, name?: string) => Promise<void>;
+  verifySignupOtp: (email: string, otp: string, name?: string, password?: string) => Promise<void>;
   resendSignupOtp: (email: string) => Promise<void>;
   sendForgotPasswordOtp: (email: string) => Promise<void>;
   verifyForgotPasswordOtp: (email: string, otp: string) => Promise<void>;
@@ -146,9 +146,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { requiresOtp: false };
   };
 
-  const verifySignupOtp = async (email: string, otp: string, name?: string) => {
+  const verifySignupOtp = async (email: string, otp: string, name?: string, password?: string) => {
     clearAuthCaches();
-    const result = await apiVerifySignupOtp({ email, token: otp, name });
+    const result = await apiVerifySignupOtp({ email, token: otp, name, password });
     setToken(result.token);
     setUser(result.user);
     setIsAuthModalOpen(false);

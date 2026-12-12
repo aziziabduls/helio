@@ -108,7 +108,7 @@ export default function AuthForm({ onSuccess, onRecoveryFlowChange }: AuthFormPr
     setError(null);
     setLoading(true);
     try {
-      await verifySignupOtp(email, otp, name);
+      await verifySignupOtp(email, otp, name, password);
       toast.success('Akun berhasil diverifikasi');
       onSuccess?.();
     } catch (err: unknown) {

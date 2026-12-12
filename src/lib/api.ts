@@ -1604,6 +1604,61 @@ export interface SignupResult {
   requiresOtp: boolean;
 }
 
+interface PendingSignupState {
+  challengeToken: string;
+  name?: string;
+  password?: string;
+}
+
+const pendingSignupMemory = new Map<string, PendingSignupState>();
+
+function getPendingSignupKey(email: string): string {
+  return `helio_pending_signup:${email.trim().toLowerCase()}`;
+}
+
+function savePendingSignup(email: string, state: PendingSignupState): void {
+  const key = getPendingSignupKey(email);
+  pendingSignupMemory.set(key, state);
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(state));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
+
+function loadPendingSignup(email: string): PendingSignupState | null {
+  const key = getPendingSignupKey(email);
+  const mem = pendingSignupMemory.get(key);
+  if (mem) return mem;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PendingSignupState;
+        pendingSignupMemory.set(key, parsed);
+        return parsed;
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }
+  return null;
+}
+
+function clearPendingSignup(email: string): void {
+  const key = getPendingSignupKey(email);
+  pendingSignupMemory.delete(key);
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
 export async function signupUser(payload: {
   name: string;
   email: string;
@@ -1611,34 +1666,32 @@ export async function signupUser(payload: {
 }): Promise<SignupResult> {
   if (!isForceMock()) {
     try {
-      const supabase = getSupabaseClient();
-      const { data, error } = await supabase.auth.signUp({
-        email: payload.email.trim(),
-        password: payload.password || '',
-        options: {
-          data: {
-            full_name: payload.name.trim(),
-          },
-        },
+      const email = payload.email.trim();
+      const res = await fetch('/api/auth/signup-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send',
+          email,
+          name: payload.name.trim(),
+        }),
       });
 
-      if (error) throw new Error(error.message);
-      if (!data.user) throw new Error('Gagal mendaftarkan akun.');
-
-      if (data.user.identities && data.user.identities.length === 0) {
-        throw new Error('Email ini sudah terdaftar. Silakan Sign In atau gunakan Forgot Password.');
+      const json = (await res.json()) as { ok?: boolean; challengeToken?: string; error?: string };
+      if (!res.ok || !json.challengeToken) {
+        throw new Error(json.error || 'Gagal mengirim kode OTP ke email Anda.');
       }
 
-      if (!data.session) {
-        return { user: null, token: null, requiresOtp: true };
-      }
+      savePendingSignup(email, {
+        challengeToken: json.challengeToken,
+        name: payload.name.trim(),
+        password: payload.password || '',
+      });
 
-      const profileRow = await ensureProfileForUser(data.user, payload.name);
-      const user = await buildUserProfile(profileRow, data.user.id);
-      return { user, token: data.session.access_token, requiresOtp: false };
+      return { user: null, token: null, requiresOtp: true };
     } catch (err) {
       if (!shouldFallbackToMock()) throw err;
-      console.warn('[Helio Supabase] Falling back to mock signup:', err);
+      console.warn('[Helio Auth] Falling back to mock signup:', err);
     }
   }
 
@@ -1652,31 +1705,92 @@ export async function verifySignupOtp(payload: {
   email: string;
   token: string;
   name?: string;
+  password?: string;
 }): Promise<{ user: UserProfile; token: string }> {
+  const email = payload.email.trim();
+  const pending = loadPendingSignup(email);
+
+  if (!pending?.challengeToken) {
+    throw new Error('Sesi OTP tidak ditemukan atau sudah kedaluwarsa. Silakan kirim ulang OTP.');
+  }
+
+  const verifyRes = await fetch('/api/auth/signup-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'verify',
+      email,
+      otp: payload.token.trim(),
+      challengeToken: pending.challengeToken,
+    }),
+  });
+
+  const verifyJson = (await verifyRes.json()) as { ok?: boolean; error?: string };
+  if (!verifyRes.ok || !verifyJson.ok) {
+    throw new Error(verifyJson.error || 'Kode OTP tidak valid atau sudah kedaluwarsa.');
+  }
+
+  const finalName = (payload.name || pending.name || '').trim();
+  const finalPassword = payload.password || pending.password || '';
+  if (!finalPassword) {
+    throw new Error('Password tidak ditemukan. Silakan daftar ulang.');
+  }
+
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase.auth.verifyOtp({
-    email: payload.email.trim(),
-    token: payload.token.trim(),
-    type: 'signup',
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password: finalPassword,
+    options: {
+      data: {
+        full_name: finalName,
+      },
+    },
   });
 
   if (error) throw new Error(error.message);
-  if (!data.user || !data.session) {
-    throw new Error('Kode OTP tidak valid atau sudah kedaluwarsa.');
+  if (!data.user) throw new Error('Gagal mendaftarkan akun.');
+
+  if (data.user.identities && data.user.identities.length === 0) {
+    clearPendingSignup(email);
+    throw new Error('Email ini sudah terdaftar. Silakan Sign In atau gunakan Forgot Password.');
   }
 
-  const profileRow = await ensureProfileForUser(data.user, payload.name);
+  if (!data.session) {
+    throw new Error(
+      'OTP Gmail terverifikasi, tetapi Supabase Auth "Confirm email" masih aktif. Nonaktifkan "Confirm email" di Supabase Dashboard -> Authentication -> Providers -> Email.'
+    );
+  }
+
+  clearPendingSignup(email);
+  const profileRow = await ensureProfileForUser(data.user, finalName);
   const user = await buildUserProfile(profileRow, data.user.id);
   return { user, token: data.session.access_token };
 }
 
 export async function resendSignupOtp(email: string): Promise<void> {
-  const supabase = getSupabaseClient();
-  const { error } = await supabase.auth.resend({
-    type: 'signup',
-    email: email.trim(),
+  const trimmedEmail = email.trim();
+  const existing = loadPendingSignup(trimmedEmail);
+
+  const res = await fetch('/api/auth/signup-otp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'send',
+      email: trimmedEmail,
+      name: existing?.name,
+    }),
   });
-  if (error) throw new Error(error.message);
+
+  const json = (await res.json()) as { ok?: boolean; challengeToken?: string; error?: string };
+  if (!res.ok || !json.challengeToken) {
+    throw new Error(json.error || 'Gagal mengirim ulang kode OTP.');
+  }
+
+  savePendingSignup(trimmedEmail, {
+    challengeToken: json.challengeToken,
+    name: existing?.name,
+    password: existing?.password,
+  });
 }
 
 export async function sendForgotPasswordOtp(email: string): Promise<void> {
